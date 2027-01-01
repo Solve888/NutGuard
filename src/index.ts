@@ -3,6 +3,7 @@ import { Store, canManage } from './core.ts';
 import { TicketService, isTicketChannel } from './ticket.ts';
 import { Security } from './security.ts';
 import { Control } from './control.ts';
+import { responses } from './responses.ts';
 import { join } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 const token=process.env.DISCORD_TOKEN, guildId=process.env.GUILD_ID,dir=process.env.DATA_DIR||'./data';
@@ -52,8 +53,8 @@ client.on(Events.InteractionCreate,i=>{if(!isGuild(i.guildId)||!i.inGuild())retu
     if(i.isChatInputCommand()){
       if(i.commandName==='payment')await tickets.interact(i);
       else if(i.commandName==='ticket-bind'){
-        await i.deferReply({flags:64});const g=i.guild!;const m=await g.members.fetch(i.user.id);if(!canManage(g.ownerId,m.id,[...m.roles.cache.keys()],store.config()))throw Error('เฉพาะ Manager หรือ Owner');
-        if(!isTicketChannel(i.channel))throw Error('ต้องใช้ในห้อง Ticket');await tickets.bind(i.channel,i.options.getUser('customer',true).id,m.id);await i.deleteReply();
+        await responses.acknowledge(i);const g=i.guild!;const m=await g.members.fetch(i.user.id);if(!canManage(g.ownerId,m.id,[...m.roles.cache.keys()],store.config()))throw Error('เฉพาะ Manager หรือ Owner');
+        if(!isTicketChannel(i.channel))throw Error('ต้องใช้ในห้อง Ticket');await tickets.bind(i.channel,i.options.getUser('customer',true).id,m.id);await responses.silent(i);
       }else await control.interact(i);
     }else if(i.isButton()||i.isStringSelectMenu()||i.isUserSelectMenu()||i.isModalSubmit()){
       if(i.customId.startsWith('t:'))await tickets.interact(i);else if(i.customId.startsWith('c:'))await control.interact(i);
@@ -63,12 +64,7 @@ client.on(Events.InteractionCreate,i=>{if(!isGuild(i.guildId)||!i.inGuild())retu
     const raw=String(e instanceof Error?e.message:e);
     const allowedPinErrors=['รหัสยืนยันต้องเป็นตัวเลข 3–12 หลัก','ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม','ลองรหัสผิดหลายครั้ง กรุณารอ 10 นาทีหรือติดต่อ Owner','รหัสยืนยันไม่ถูกต้อง','เฉพาะผู้รับงานหรือ Manager','รายการนี้ไม่พร้อมยืนยันยอด','รายการยังไม่พร้อมยืนยันยอด','เฉพาะ Owner','สมาชิกไม่มีสิทธิ์แอดมิน','ห้องบัญชีไม่พร้อม'];
     const content='⚠️ '+(sensitive&&!allowedPinErrors.includes(raw)?'ดำเนินการไม่สำเร็จ กรุณาตรวจสถานะ Ticket และลองใหม่':raw.replaceAll(token,'[redacted]').slice(0,1500));
-    if(i.isRepliable()){
-      // Ticket transfer's deferred update applies only to its own ephemeral menu.
-      if(i.deferred){await i.editReply({content}).catch(()=>{});setTimeout(()=>void i.deleteReply().catch(()=>{}),20000).unref();}
-      else if(i.replied){const msg=await i.followUp({content,flags:64}).catch(()=>null);if(msg)setTimeout(()=>void i.webhook.deleteMessage(msg.id).catch(()=>{}),20000).unref();}
-      else{await i.reply({content,flags:64}).catch(()=>{});setTimeout(()=>void i.deleteReply().catch(()=>{}),20000).unref();}
-    }
+    if(i.isRepliable())await responses.notice(i,content).catch(()=>{});
     if(sensitive)error('interaction failure',Error('การดำเนินการรหัสยืนยันไม่สำเร็จ'));else error('interaction failure',e);
   }
 });});

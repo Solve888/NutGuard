@@ -28,11 +28,11 @@ test('lockdown preserves pre-existing permission and restores after lock',async(
 test('payment confirmation rejects customers, stale cards and old button; valid PIN accounts exactly once',async()=>{
   const s=new Store(':memory:');const c=s.config();c.staffRoles=['staff'];c.accountingChannel='acc';s.set('config',c);
   const svc=new TicketService(s,'.');const t=blankTicket('ticket','customer');claim(t,'admin','Admin');applyQuote(t,'a',{name:'FiveM',satang:12000},100);t.stage='awaiting';t.paymentMessage='p1';s.save(t);s.setPaymentPin('admin','785');
-  let accounts=0,panels=0,deletions=0;
+  let accounts=0,panels=0,deletions=0,updates=0;
   svc.account=async()=>{accounts++;return {} as any;};svc.panel=async()=>{panels++;};svc.refreshPayment=async()=>{};
   const guild={ownerId:'owner',members:{fetch:async({user}:any)=>({id:user,displayName:user,roles:{cache:new Collection(user==='admin'?[['staff',{}]]:[])}})}};
   const ch={id:'ticket',type:ChannelType.GuildText,guild};
-  function interaction(user:string,customId:string,pin='785',message='p1'){return {user:{id:user},customId,message:{id:message},channel:ch,fields:{getTextInputValue:()=>pin},deferReply:async()=>{},deleteReply:async()=>{deletions++;},showModal:async(m:any)=>{const modal=m.toJSON();assert.equal(modal.components[0].components[0].min_length,3);assert.equal(modal.components[0].components[0].max_length,12);}};}
+  function interaction(user:string,customId:string,pin='785',message='p1'){return {user:{id:user},customId,message:{id:message},channel:ch,fields:{getTextInputValue:()=>pin},deferReply:async()=>{},deferUpdate:async()=>{updates++;},deleteReply:async()=>{deletions++;},showModal:async(m:any)=>{const modal=m.toJSON();assert.equal(modal.components[0].components[0].min_length,3);assert.equal(modal.components[0].components[0].max_length,12);}};}
   await assert.rejects(()=>svc.interact(interaction('customer','t:confirm-payment')),/เฉพาะ/);
   await assert.rejects(()=>svc.interact(interaction('admin','t:paid')),/payment/);
   await assert.rejects(()=>svc.interact(interaction('admin','t:payment-pin:stale')),/ไม่พร้อม/);
@@ -44,20 +44,20 @@ test('payment confirmation rejects customers, stale cards and old button; valid 
   await svc.interact(interaction('admin','t:confirm-payment'));
   await svc.interact(interaction('admin','t:payment-pin:p1'));
   await assert.rejects(()=>svc.interact(interaction('admin','t:payment-pin:p1')),/ไม่พร้อม/);
-  assert.equal(s.ticket('ticket')!.stage,'paid');assert.equal(accounts,1);assert.equal(panels,1);assert.equal(deletions,1);
+  assert.equal(s.ticket('ticket')!.stage,'paid');assert.equal(accounts,1);assert.equal(panels,1);assert.equal(deletions,0);assert.equal(updates,5);
   assert.deepEqual(s.report(0,Date.now()+1),{count:1,total:1200});
   assert.deepEqual(s.db.prepare('SELECT event, actor, detail FROM logs').all().map(r=>[r.event,r.actor,JSON.parse(String(r.detail))]),[['payment','admin',{ticket:'ticket',total:1200}]]);
   s.db.close();
 });
 test('control navigation and save edits a single dashboard; security groups do not change unrelated rules',async()=>{
   const s=new Store(':memory:');const c=s.config();c.settingsChannel='settings';s.set('config',c);s.set('controlMessage','panel');
-  const control=new Control(s,new Security(s),'.');let edits=0,deletes=0;let last:any;
+  const control=new Control(s,new Security(s),'.');let edits=0,deletes=0,updates=0,notices=0;let last:any;
   const panel={author:{id:'bot'},edit:async(p:any)=>{edits++;last=p;}};
   const guild={ownerId:'owner',client:{user:{id:'bot'}},members:{fetch:async({user}:any)=>({id:user,roles:{cache:new Collection()}})},channels:{fetch:async()=>({type:ChannelType.GuildText,messages:{fetch:async()=>panel}})}};
-  const i=(customId:string,values:string[]=[])=>({guild,user:{id:'owner'},channelId:'settings',customId,values,deferReply:async()=>{},deleteReply:async()=>{deletes++;}});
+  const i=(customId:string,values:string[]=[])=>({guild,user:{id:'owner'},channelId:'settings',customId,values,message:{id:'panel'},deferReply:async()=>{throw Error('unexpected private reply');},deferUpdate:async()=>{updates++;},followUp:async()=>{notices++;return {id:'success'};},webhook:{deleteMessage:async()=>{}},deleteReply:async()=>{deletes++;}});
   await control.interact(i('c:nav:raid'));assert.equal(s.get('controlPage',''),'raid');assert.match(last.embeds[0].data.title,/Raid/);
   await control.interact(i('c:rules:raid',['raid']));assert.equal(s.config().enabled.lockdown,false);assert.equal(s.config().enabled.nuke,true);
-  await control.interact(i('c:nav:report'));assert.equal(edits,3);assert.equal(deletes,3);
+  await control.interact(i('c:nav:report'));assert.equal(edits,3);assert.equal(updates,3);assert.equal(deletes,0);assert.equal(notices,1);
   s.db.close();
 });
 
@@ -74,4 +74,21 @@ test('payment card uses right side section button and reuses the same message',a
     await svc.payment(ch,t);assert.equal(sends,1);assert.equal(edits,1);assert.equal(svc.isPaymentCard(ch,t,m),true);
     t.stage='paid';await svc.refreshPayment(ch,t);assert.equal(last.components[0].toJSON().components[2].accessory.disabled,true);
   }finally{s.db.close();rmSync(d,{recursive:true,force:true});}
+});
+
+test('quote, claim and transfer refresh the same ticket; only the temporary picker is deleted',async()=>{
+  const s=new Store(':memory:');try{
+    const c=s.config();c.staffRoles=['staff'];c.rates.a={name:'FiveM',satang:12000};s.set('config',c);
+    const t=blankTicket('ticket-clean','customer');t.panelMessage='summary';s.save(t);
+    const svc=new TicketService(s,'.');let panels=0,publicUpdates=0,privateUpdates=0,pickerReplies=0,pickerDeletes=0;
+    svc.panel=async()=>{panels++;};
+    const member=(id:string)=>({id,user:{bot:false},displayName:id,roles:{cache:new Collection(id==='customer'?[]:[['staff',{}]])}});
+    const guild={ownerId:'owner',members:{fetch:async(arg:any)=>member(typeof arg==='string'?arg:arg.user)}};
+    const ch={id:t.id,type:ChannelType.GuildText,guild,permissionsFor:()=>({has:()=>true})};
+    const interaction=(id:string,customId:string,ephemeral=false)=>({user:{id},customId,channel:ch,message:{id:ephemeral?'picker':'summary',flags:{has:(flag:number)=>ephemeral&&flag===MessageFlags.Ephemeral}},fields:{getTextInputValue:()=> '100K'},values:['next'],deferReply:async()=>{throw Error('unexpected private acknowledgement');},deferUpdate:async()=>{if(ephemeral)privateUpdates++;else publicUpdates++;},reply:async(p:any)=>{assert.equal(p.flags,MessageFlags.Ephemeral);pickerReplies++;},deleteReply:async()=>{assert.equal(ephemeral,true);pickerDeletes++;}});
+    await svc.interact(interaction('customer','t:amount:a'));await svc.interact(interaction('admin','t:claim'));
+    await svc.interact(interaction('admin','t:transfer'));await svc.interact(interaction('admin','t:transferTo',true));
+    assert.equal(s.ticket(t.id)?.total,1200);assert.equal(s.ticket(t.id)?.staff,'next');
+    assert.deepEqual([panels,publicUpdates,privateUpdates,pickerReplies,pickerDeletes],[3,2,1,1,1]);
+  }finally{s.db.close();}
 });

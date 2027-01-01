@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, ContainerBuilder, SectionBuilder, TextDisplayBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, type Guild, type TextChannel, type PrivateThreadChannel, type Interaction } from 'discord.js';
 import { type Store, type Ticket, type Config, parseAmount, displayAmount, thb, claim, transfer, applyQuote, markPaid, blankTicket, canStaff, canManage, Serial } from './core.ts';
 import { join } from 'node:path';
+import { responses } from './responses.ts';
 import { existsSync } from 'node:fs';
 export type TicketChannel=TextChannel|PrivateThreadChannel;
 export function isTicketChannel(ch: any): ch is TicketChannel {return ch?.type===ChannelType.GuildText||ch?.type===ChannelType.PrivateThread;}
@@ -186,11 +187,12 @@ export class TicketService {
       if(!this.store.hasPaymentPin(m.id))throw Error('ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม');
       await i.showModal(new ModalBuilder().setCustomId('t:payment-pin:'+t.paymentMessage).setTitle('ยืนยันการรับเงินจริง').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสยืนยันส่วนตัว (3–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(3).setMaxLength(12).setRequired(true))));return;
     }
+    if(action==='dismiss-transfer'){await responses.dismiss(i);return;}
     if(action==='transfer'){
       if(!assigned||!t.staff)throw Error('ไม่มีสิทธิ์โอนงาน');
-      await i.reply({content:'เลือกแอดมินผู้รับงานต่อ',components:[new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId('t:transferTo').setPlaceholder('เลือกแอดมิน'))],flags:64});return;
+      await responses.menu(i,'เลือกแอดมินผู้รับงานต่อ',[new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId('t:transferTo').setPlaceholder('เลือกแอดมิน')),row(button('dismiss-transfer','ปิด'))]);return;
     }
-    if(action==='transferTo')await i.deferUpdate();else await i.deferReply({flags:64});
+    await responses.acknowledge(i,[t.panelMessage,t.paymentMessage],action==='transferTo');
     await this.serial.run(ch.id,async()=>{
       t=this.store.ticket(ch.id)!;const live=this.store.config();const fresh=await ch.guild.members.fetch({user:m.id,force:true});const liveRoles=[...fresh.roles.cache.keys()];const currentStaff=canStaff(ch.guild.ownerId,m.id,liveRoles,live);const currentManager=canManage(ch.guild.ownerId,m.id,liveRoles,live);const currentAssigned=currentStaff&&(t.staff===m.id||currentManager);
       if(action==='amount'){
@@ -207,13 +209,13 @@ export class TicketService {
         await this.panel(ch,t);
         await this.refreshPayment(ch,t).catch(()=>{});
         await this.account(ch.guild,t);
-        await i.deleteReply();return;
+        await responses.silent(i);return;
       }
       else if(action==='sync'){if(!currentAssigned||t.stage!=='paid')throw Error('ไม่มีสิทธิ์');await this.account(ch.guild,t);}
-      else if(action==='complete'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์');await this.complete(ch,t);await i.deleteReply();return;}
+      else if(action==='complete'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์');await this.complete(ch,t);await responses.silent(i);return;}
       else if(action==='cancel'){if(!currentAssigned||['paid','completed','cancelled'].includes(t.stage))throw Error('ยกเลิกไม่ได้');t.stage='cancelled';this.store.save(t);this.store.log('cancel',m.id,t.id);await this.refreshPayment(ch,t).catch(()=>{});}
       else throw Error('คำสั่งไม่รองรับ');
-      await this.panel(ch,t);await i.deleteReply();
+      await this.panel(ch,t);await responses.silent(i);
     });
   }
 }

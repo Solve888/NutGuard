@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, AttachmentBuilder, type Guild } from 'discord.js';
 import { SECURITY, defaults, type Config, type Rule, type Store, decimal, ids, thb, canManage, canStaff, Serial } from './core.ts';
 import { Security } from './security.ts';
+import { responses, RESPONSE_TIMES } from './responses.ts';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync, renameSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -104,21 +105,21 @@ export class Control {
     if(!canManage(g.ownerId,m.id,roles,c))throw Error('เฉพาะ Owner หรือ Manager');
     if(i.channelId!==c.settingsChannel)throw Error('ใช้ในห้องตั้งค่าบอทเท่านั้น');
     const action=i.customId?.split(':')[1]||i.commandName;
+    if(action==='dismiss-export'){await responses.dismiss(i);return;}
     if(action==='nutguard'){
-      await i.deferReply({flags:64});await this.serial.run('config',async()=>{
+      await responses.acknowledge(i);await this.serial.run('config',async()=>{
         c=this.store.config();const ch=await g.channels.fetch(c.settingsChannel);if(ch?.type!==ChannelType.GuildText)throw Error('ห้องตั้งค่าไม่ถูกต้อง');await this.checkChannels(g,c);
         const old=this.store.get<string>('controlMessage','');const msg=old?await ch.messages.fetch(old).catch(()=>null):null;
         if(msg&&msg.author.id===g.client.user?.id)await msg.edit(this.panel(c));else{const sent=await ch.send(this.panel(c));this.store.set('controlMessage',sent.id);}
         this.store.set('controlPage','home');
-      });await i.deleteReply();return;
+      });await responses.silent(i);return;
     }
     if(['nav','rate','security','report','refresh','image'].includes(action)){
       const page=action==='nav'?i.customId.split(':')[2]:action==='refresh'?this.page():action==='image'?'shop':action;
       if(!Object.hasOwn(titles,page))throw Error('ไม่พบเมนู');
-      if(action==='image'){
-        await i.deferReply({flags:64});await this.serial.run('config',async()=>{await this.render(g,this.store.config(),'shop');});await i.deleteReply();return;
-      }
-      await i.deferReply({flags:64});await this.serial.run('config',async()=>{await this.render(g,this.store.config(),page);});await i.deleteReply();return;
+      await responses.acknowledge(i,[this.store.get('controlMessage','')]);
+      await this.serial.run('config',async()=>{await this.render(g,this.store.config(),page);});
+      await responses.silent(i);return;
     }
     if(action==='pinSet'||action==='pinRemove'){
       if(!owner)throw Error('เฉพาะ Owner จัดการรหัสยืนยัน');
@@ -143,7 +144,8 @@ export class Control {
       await i.showModal(modal('threshold:'+page+':'+key,'เกณฑ์ '+descriptions[key as Rule],[field('value','จำนวนเหตุการณ์ (1–100)',String(c.thresholds[key]),false,true)]));return;
     }
     if(action==='allow'){await i.showModal(modal('allow','Whitelist และลิงก์',[field('ids','ID ผู้ใช้/บอทที่อนุญาต',c.whitelist.join(' '),true),field('invite','รหัส invite ที่อนุญาต',c.inviteAllow.join(' '),true),field('domains','โดเมนที่บล็อก (คั่นด้วยช่องว่าง)',c.blockedDomains.join(' '),true)]));return;}
-    await i.deferReply({flags:64});
+    // Exports need a private response for attachments; normal controls update the panel in place.
+    await responses.acknowledge(i,['stafflogs','backup','restore'].includes(action)?[]:[this.store.get('controlMessage','')]);
     await this.serial.run('config',async()=>{
       c=this.store.config();const fresh=await g.members.fetch({user:m.id,force:true});if(!canManage(g.ownerId,m.id,[...fresh.roles.cache.keys()],c)||i.channelId!==c.settingsChannel)throw Error('สิทธิ์หรือห้องตั้งค่าเปลี่ยนแล้ว');const old=JSON.stringify(c);
       if(action==='save'){
@@ -193,11 +195,11 @@ export class Control {
         if(next.ticketBotId&&!(await g.members.fetch(next.ticketBotId)).user.bot)throw Error('ID Ticket Tool ไม่ถูกต้อง');
         c=next;
       }
-      else if(action==='stafflogs'){const r=this.store.db.prepare("SELECT * FROM logs WHERE event IN ('claim','transfer','payment','completed','cancel','config','quote','ticket-bind','payment-pin-set','payment-pin-remove') ORDER BY id DESC LIMIT 50").all();await i.editReply({content:'Staff Logs ล่าสุด 50 รายการ',files:[new AttachmentBuilder(Buffer.from(JSON.stringify(r,null,2)),{name:'staff-logs.json'})]});return;}
+      else if(action==='stafflogs'){const r=this.store.db.prepare("SELECT * FROM logs WHERE event IN ('claim','transfer','payment','completed','cancel','config','quote','ticket-bind','payment-pin-set','payment-pin-remove') ORDER BY id DESC LIMIT 50").all();await i.editReply({content:'Staff Logs ล่าสุด 50 รายการ',files:[new AttachmentBuilder(Buffer.from(JSON.stringify(r,null,2)),{name:'staff-logs.json'})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'stafflogs');return;}
       else if(action==='backup'){if(!c.enabled.backup)throw Error('Backup ถูกปิด');const b=await this.security.backup(g);const files=[new AttachmentBuilder(Buffer.from(JSON.stringify({config:c,structure:b},null,2)),{name:'nutguard-backup.json'})];for(const [k,ext] of [['payment-image',c.paymentImage],['welcome-image',c.welcomeImage]])if(ext&&existsSync(join(this.dir,k)))files.push(new AttachmentBuilder(join(this.dir,k),{name:k+'.'+ext}));
-        await i.editReply({content:'Backup โครงสร้างและค่าตั้งค่า (ไม่รวมฐานข้อมูลยอดขาย) · ใช้ /config-import เพื่อนำเข้าการตั้งค่าในเซิร์ฟเวอร์เดิม · Restore จะสร้างเฉพาะสิ่งที่หายและจำกัดสิทธิ์โดยค่าเริ่มต้น',files,components:owner?[row(btn('restore','ยืนยันกู้คืนสิ่งที่หาย',ButtonStyle.Danger))]:[]});return;}
-      else if(action==='restore'){if(!owner||!c.enabled.backup)throw Error('เฉพาะ Owner');const r=await this.security.restore(g);this.store.log('restore',m.id,r);await i.editReply('สร้างใหม่ '+r.created+' รายการ · ข้าม '+r.skipped+' รายการ ตรวจสิทธิ์และจัดลำดับยศด้วยตนเอง');return;}
-      else if(action==='unlock'){if(!owner)throw Error('เฉพาะ Owner');await i.editReply('ปลดล็อกแล้ว รายการที่ต้องตรวจด้วยตนเอง: '+await this.security.unlock(g));return;}
+        await i.editReply({content:'Backup โครงสร้างและค่าตั้งค่า (ไม่รวมฐานข้อมูลยอดขาย) · ใช้ /config-import เพื่อนำเข้าการตั้งค่าในเซิร์ฟเวอร์เดิม · Restore จะสร้างเฉพาะสิ่งที่หายและจำกัดสิทธิ์โดยค่าเริ่มต้น',files,components:[owner?row(btn('restore','ยืนยันกู้คืนสิ่งที่หาย',ButtonStyle.Danger),btn('dismiss-export','ปิด')):row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'backup');return;}
+      else if(action==='restore'){if(!owner||!c.enabled.backup)throw Error('เฉพาะ Owner');const r=await this.security.restore(g);this.store.log('restore',m.id,r);await responses.notice(i,'สร้างใหม่ '+r.created+' รายการ · ข้าม '+r.skipped+' รายการ ตรวจสิทธิ์และจัดลำดับยศด้วยตนเอง',RESPONSE_TIMES.error);return;}
+      else if(action==='unlock'){if(!owner)throw Error('เฉพาะ Owner');await responses.notice(i,'ปลดล็อกแล้ว รายการที่ต้องตรวจด้วยตนเอง: '+await this.security.unlock(g),RESPONSE_TIMES.error);return;}
       else throw Error('ไม่พบเมนู');
       if(JSON.stringify(c)!==old){this.store.set('config',c);this.store.log('config',m.id,{action:i.customId||action,before:JSON.parse(old),after:c});}
       if(c.settingsChannel!==JSON.parse(old).settingsChannel){
@@ -206,7 +208,7 @@ export class Control {
         if(previous?.type===ChannelType.GuildText){const msg=await previous.messages.fetch(this.store.get('controlMessage','')).catch(()=>null);if(msg&&msg.author.id===g.client.user?.id)await msg.edit({content:'ย้าย Control Center แล้ว',embeds:[],components:[]}).catch(()=>{});}
         this.store.set('controlMessage','');const ch=await g.channels.fetch(c.settingsChannel);if(ch?.type===ChannelType.GuildText){const sent=await ch.send(this.panel(c,'home'));this.store.set('controlMessage',sent.id);this.store.set('controlPage','home');}
       }else await this.render(g,c);
-      await i.deleteReply();
+      await responses.success(i);
     });
   }
 }
