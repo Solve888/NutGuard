@@ -26,11 +26,12 @@ const commands=[
 ].map(x=>x.toJSON());
 client.once(Events.ClientReady,()=>handle('ready',async()=>{
   const g=await client.guilds.fetch(guildId);await g.commands.set(commands);console.log('NutGuard online:',client.user?.tag);
+  if(store.config().settingsChannel&&store.get('controlMessage',''))await control.render(g,store.config(),'home').catch(e=>error('control-recover',e));
   const available=await g.channels.fetch();for(const ch of available.values()){
-    if(isTicketChannel(ch)&&tickets.candidate(ch,store.config())){const t=store.ticket(ch.id);if(!t||!t.panelMessage)await tickets.detect(ch).catch(e=>error('ticket-recover',e));}
+    if(isTicketChannel(ch)&&tickets.candidate(ch,store.config())){await tickets.detect(ch,false,true).catch(e=>error('ticket-recover',e));}
   }
   const active=await g.channels.fetchActiveThreads();
-  for(const ch of active.threads.values())if(isTicketChannel(ch)&&tickets.candidate(ch,store.config()))await tickets.detect(ch).catch(e=>error('thread-recover',e));
+  for(const ch of active.threads.values())if(isTicketChannel(ch)&&tickets.candidate(ch,store.config()))await tickets.detect(ch,false,true).catch(e=>error('thread-recover',e));
 }));
 client.on(Events.ThreadCreate,ch=>{if(isTicketChannel(ch)&&isGuild(ch.guildId))handle('ticket-thread-create',async()=>{await new Promise(r=>setTimeout(r,1500));await tickets.detect(ch);});});
 client.on(Events.ChannelCreate,ch=>{if(ch.type===ChannelType.GuildText&&isGuild(ch.guildId))handle('ticket-create',async()=>{await new Promise(r=>setTimeout(r,1500));await tickets.detect(ch);});});
@@ -52,12 +53,24 @@ client.on(Events.InteractionCreate,i=>{if(!isGuild(i.guildId)||!i.inGuild())retu
       if(i.commandName==='payment')await tickets.interact(i);
       else if(i.commandName==='ticket-bind'){
         await i.deferReply({flags:64});const g=i.guild!;const m=await g.members.fetch(i.user.id);if(!canManage(g.ownerId,m.id,[...m.roles.cache.keys()],store.config()))throw Error('เฉพาะ Manager หรือ Owner');
-        if(!isTicketChannel(i.channel))throw Error('ต้องใช้ในห้อง Ticket');await tickets.bind(i.channel,i.options.getUser('customer',true).id,m.id);await i.editReply('ผูก Ticket เรียบร้อย');
+        if(!isTicketChannel(i.channel))throw Error('ต้องใช้ในห้อง Ticket');await tickets.bind(i.channel,i.options.getUser('customer',true).id,m.id);await i.deleteReply();
       }else await control.interact(i);
     }else if(i.isButton()||i.isStringSelectMenu()||i.isUserSelectMenu()||i.isModalSubmit()){
       if(i.customId.startsWith('t:'))await tickets.interact(i);else if(i.customId.startsWith('c:'))await control.interact(i);
     }
-  }catch(e){const content='⚠️ '+String(e instanceof Error?e.message:e).replaceAll(token,'[redacted]').slice(0,1500);if(i.isRepliable()){if(i.deferred)await i.editReply({content}).catch(()=>{});else if(i.replied)await i.followUp({content,flags:64}).catch(()=>{});else await i.reply({content,flags:64}).catch(()=>{});}error('interaction failure',e);}
+  }catch(e){
+    const sensitive=i.isModalSubmit()&&(i.customId.startsWith('t:payment-pin:')||i.customId.startsWith('c:save:pinSet:'));
+    const raw=String(e instanceof Error?e.message:e);
+    const allowedPinErrors=['รหัสยืนยันต้องเป็นตัวเลข 6–12 หลัก','ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม','ลองรหัสผิดหลายครั้ง กรุณารอ 10 นาทีหรือติดต่อ Owner','รหัสยืนยันไม่ถูกต้อง','เฉพาะผู้รับงานหรือ Manager','รายการนี้ไม่พร้อมยืนยันยอด','รายการยังไม่พร้อมยืนยันยอด','เฉพาะ Owner','สมาชิกไม่มีสิทธิ์แอดมิน','ห้องบัญชีไม่พร้อม'];
+    const content='⚠️ '+(sensitive&&!allowedPinErrors.includes(raw)?'ดำเนินการไม่สำเร็จ กรุณาตรวจสถานะ Ticket และลองใหม่':raw.replaceAll(token,'[redacted]').slice(0,1500));
+    if(i.isRepliable()){
+      // Ticket transfer's deferred update applies only to its own ephemeral menu.
+      if(i.deferred){await i.editReply({content}).catch(()=>{});setTimeout(()=>void i.deleteReply().catch(()=>{}),20000).unref();}
+      else if(i.replied){const msg=await i.followUp({content,flags:64}).catch(()=>null);if(msg)setTimeout(()=>void i.webhook.deleteMessage(msg.id).catch(()=>{}),20000).unref();}
+      else{await i.reply({content,flags:64}).catch(()=>{});setTimeout(()=>void i.deleteReply().catch(()=>{}),20000).unref();}
+    }
+    if(sensitive)error('interaction failure',Error('การดำเนินการรหัสยืนยันไม่สำเร็จ'));else error('interaction failure',e);
+  }
 });});
 client.on(Events.Error,e=>error('discord',e));
 setInterval(()=>{security.counter.prune();for(const [k,v] of security.cooldown)if(v<Date.now()-3600000)security.cooldown.delete(k);},60000).unref();

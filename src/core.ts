@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 export const SECURITY = ['raid','nuke','spam','massBan','massKick','channelDelete','roleDelete','roleUpdate','botAdd','webhook','mention','phishing','invite','impersonation','lockdown','whitelist','backup','logs'] as const;
 export type Rule = typeof SECURITY[number];
 export type Config = {
@@ -19,7 +20,7 @@ export const defaults = ():Config => ({
   enabled:Object.fromEntries(SECURITY.map(x=>[x,true])) as Config['enabled'],response:'alert'
 });
 export type Stage='draft'|'quoted'|'awaiting'|'paid'|'completed'|'cancelled';
-export type Ticket={id:string;customer:string;staff:string;staffName:string;server:string;serverName:string;amountMilli:number;rate:number;total:number;stage:Stage;created:number;claimed:number;paid:number;completed:number;accountChannel:string;accountMessage:string;panelMessage:string;paymentActor:string;logPending:boolean};
+export type Ticket={id:string;customer:string;staff:string;staffName:string;server:string;serverName:string;amountMilli:number;rate:number;total:number;stage:Stage;created:number;claimed:number;paid:number;completed:number;accountChannel:string;accountMessage:string;panelMessage:string;paymentMessage?:string;paymentActor:string;logPending:boolean};
 export const blankTicket=(id:string,customer:string):Ticket=>({id,customer,staff:'',staffName:'',server:'',serverName:'',amountMilli:0,rate:0,total:0,stage:'draft',created:Date.now(),claimed:0,paid:0,completed:0,accountChannel:'',accountMessage:'',panelMessage:'',paymentActor:'',logPending:false});
 export function decimal(input:string, digits:number, max:number):number {
   const s=input.trim(); if(!/^\d{1,12}(\.\d{1,3})?$/.test(s)) throw Error('กรอกตัวเลขบวก ไม่ใช้เครื่องหมายคั่นหลัก');
@@ -34,6 +35,12 @@ export function quote(rate:number,amountMilli:number):number {
 }
 export const thb=(satang:number)=>new Intl.NumberFormat('th-TH',{style:'currency',currency:'THB'}).format(satang/100);
 export const amount=(m:number)=>(m/1000).toLocaleString('en-US',{maximumFractionDigits:3});
+export function parseAmount(input:string):number {
+  const match=input.trim().match(/^(\d{1,12}(?:\.\d{1,3})?)\s*([km])?$/i);
+  if(!match)throw Error('กรอกจำนวน เช่น 100K, 1.5M หรือ 2 (หมายถึง 2M)');
+  return decimal(match[1],match[2]?.toLowerCase()==='k'?0:3,1000000000);
+}
+export const displayAmount=(m:number)=>m<1000?m.toLocaleString('en-US')+' K':amount(m)+' M';
 export const ids=(s:string)=>{const a=s.trim().split(/[\s,]+/).filter(Boolean);if(a.some(x=>!/^\d{17,20}$/.test(x)))throw Error('กรุณาใช้ Discord ID ตัวเลข');return [...new Set(a)];};
 export function canManage(owner:string,user:string,roles:string[],conf:Config){return owner===user||roles.some(x=>conf.managerRoles.includes(x));}
 export function canStaff(owner:string,user:string,roles:string[],conf:Config){return canManage(owner,user,roles,conf)||roles.some(x=>conf.staffRoles.includes(x));}
@@ -51,6 +58,27 @@ export class Store {
   constructor(path:string){mkdirSync(dirname(path),{recursive:true});this.db=new DatabaseSync(path);this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS tickets(id TEXT PRIMARY KEY,v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY,event TEXT NOT NULL,actor TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);");}
   get<T>(k:string,fallback:T):T {const r=this.db.prepare('SELECT v FROM kv WHERE k=?').get(k);return r?JSON.parse(String(r.v)):fallback;}
   set(k:string,v:unknown){this.db.prepare('INSERT INTO kv VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k,JSON.stringify(v));}
+  setPaymentPin(user:string,pin:string){
+    if(!/^\d{6,12}$/.test(pin))throw Error('รหัสยืนยันต้องเป็นตัวเลข 6–12 หลัก');
+    const salt=randomBytes(16).toString('hex');
+    this.set('payment-pin:'+user,{salt,hash:scryptSync(pin,salt,32).toString('hex')});
+    this.set('payment-pin-attempt:'+user,{count:0,until:0});
+  }
+  removePaymentPin(user:string){
+    this.db.prepare('DELETE FROM kv WHERE k IN (?,?)').run('payment-pin:'+user,'payment-pin-attempt:'+user);
+  }
+  hasPaymentPin(user:string){return !!this.get('payment-pin:'+user,null);}
+  verifyPaymentPin(user:string,pin:string,now=Date.now()){
+    const record=this.get<{salt:string;hash:string}|null>('payment-pin:'+user,null);
+    if(!record)throw Error('ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม');
+    const key='payment-pin-attempt:'+user;
+    let state=this.get(key,{count:0,until:0});
+    if(state.until<=now)state={count:0,until:now+600000};
+    if(state.count>=5)throw Error('ลองรหัสผิดหลายครั้ง กรุณารอ 10 นาทีหรือติดต่อ Owner');
+    const valid=/^\d{6,12}$/.test(pin)&&timingSafeEqual(scryptSync(pin,record.salt,32),Buffer.from(record.hash,'hex'));
+    if(!valid){state.count++;if(state.count>=5)state.until=now+600000;this.set(key,state);throw Error('รหัสยืนยันไม่ถูกต้อง');}
+    this.set(key,{count:0,until:0});
+  }
   config(){const d=defaults(), c=this.get<Partial<Config>>('config',{});return {...d,...c,enabled:{...d.enabled,...c.enabled},thresholds:{...d.thresholds,...c.thresholds}};}
   ticket(id:string):Ticket|undefined {const r=this.db.prepare('SELECT v FROM tickets WHERE id=?').get(id);return r?JSON.parse(String(r.v)):undefined;}
   save(t:Ticket){this.db.prepare('INSERT INTO tickets VALUES (?,?) ON CONFLICT(id) DO UPDATE SET v=excluded.v').run(t.id,JSON.stringify(t));}

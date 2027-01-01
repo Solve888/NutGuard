@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store, blankTicket, defaults, decimal, quote, claim, transfer, applyQuote, markPaid, WindowCounter, Serial, canManage, canStaff, SECURITY } from '../src/core.ts';
+import { Store, blankTicket, defaults, decimal, quote, claim, transfer, applyQuote, markPaid, WindowCounter, Serial, canManage, canStaff, SECURITY, parseAmount, displayAmount } from '../src/core.ts';
 test('integer money, rounding and invalid inputs',()=>{
   assert.equal(quote(decimal('10.25',2,100000),decimal('12.345',3,100000)),12654);
   assert.equal(quote(1,500),1);assert.equal(quote(1000,100000),100000);
@@ -19,3 +19,24 @@ test('permissions fail closed',()=>{const c=defaults();c.managerRoles=['manager'
 test('SQLite persistence and report only paid once',()=>{const d=mkdtempSync(join(tmpdir(),'nutguard-'));try{const file=join(d,'db.sqlite');let s=new Store(file);const c=s.config();c.rates.x={name:'x',satang:500};s.set('config',c);const t=blankTicket('1','c');claim(t,'a','a');applyQuote(t,'x',c.rates.x,10000);t.stage='awaiting';markPaid(t,'a','acc',100);s.save(t);s.save(t);s.log('payment','a',t.id);s.db.close();s=new Store(file);assert.equal(s.config().rates.x.satang,500);assert.equal(s.ticket('1')!.total,5000);assert.deepEqual(s.report(0,200),{count:1,total:5000});assert.deepEqual(s.report(101,200),{count:0,total:0});s.db.close();}finally{rmSync(d,{recursive:true,force:true});}});
 test('window threshold and expiry',()=>{const w=new WindowCounter();assert.equal(w.hit('raid',3,500,1000),false);assert.equal(w.hit('raid',3,500,1100),false);assert.equal(w.hit('raid',3,500,1200),true);assert.equal(w.hit('raid',3,500,1700),false);});
 test('serialized concurrent requests including errors',async()=>{const q=new Serial();const a:number[]=[];await Promise.allSettled([q.run('x',async()=>{await new Promise(r=>setTimeout(r,10));a.push(1);throw Error('x');}),q.run('x',async()=>{a.push(2);}),q.run('x',async()=>{a.push(3);})]);assert.deepEqual(a,[1,2,3]);});
+
+test('K/M amount parsing and exact satang calculation',()=>{
+  for(const [input,n] of [['100K',100],['500k',500],['1.5M',1500],['0.1m',100],['2',2000],['100 K',100],['1K',1]] as const)assert.equal(parseAmount(input),n);
+  assert.equal(quote(12000,parseAmount('100K')),1200);assert.equal(quote(15000,parseAmount('500K')),7500);
+  assert.equal(displayAmount(100),'100 K');assert.equal(displayAmount(1500),'1.5 M');
+  for(const x of ['0K','-100K','NaN','1e3','1.5K','1.0001M','100B','100000000000K'])assert.throws(()=>parseAmount(x));
+});
+test('personal payment PIN: salted hashes, independent identities, lockout and revoke',()=>{
+  const s=new Store(':memory:');
+  assert.throws(()=>s.verifyPaymentPin('a','123456'));
+  assert.throws(()=>s.setPaymentPin('a','123'));
+  s.setPaymentPin('a','987654');s.setPaymentPin('b','987654');
+  assert.notDeepEqual(s.get('payment-pin:a',null),s.get('payment-pin:b',null));
+  assert.ok(!JSON.stringify(s.get('payment-pin:a',null)).includes('987654'));
+  assert.ok(!JSON.stringify(s.config()).includes('payment-pin'));
+  for(let j=0;j<5;j++)assert.throws(()=>s.verifyPaymentPin('a','111111',1000+j),/ไม่ถูกต้อง/);
+  assert.throws(()=>s.verifyPaymentPin('a','987654',1005),/หลายครั้ง/);
+  s.verifyPaymentPin('b','987654',1005);s.verifyPaymentPin('a','987654',601005);
+  s.removePaymentPin('a');assert.equal(s.hasPaymentPin('a'),false);
+  s.db.close();
+});

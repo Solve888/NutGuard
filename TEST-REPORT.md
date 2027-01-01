@@ -34,3 +34,6 @@
 - ไม่มี Token หรือรูปชำระเงินจริงรวมในแพ็กเกจ
 
 ใช้ใน guild ทดสอบก่อน production ตั้ง permission และ Whitelist ให้ถูกต้อง ตรวจคำเตือนใน README
+
+## v1.1 — K/M, personal PIN, single-message Control Center
+Node.js 24: `npm run check` and `npm test` passed locally (16 tests, final regression run). Coverage includes K/M normalization, exact satang, salted per-user PINs, lockout, old-button rejection, permission checks, stale-card rejection, single accounting entry, right-aligned Components V2 payment card and message reuse, dashboard message reuse and isolated security toggles. Live Discord Gateway/FadeHost operations require deployment and manual smoke testing.
