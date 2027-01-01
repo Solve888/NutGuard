@@ -1,6 +1,6 @@
 import { Client, Options, GatewayIntentBits, Events, ChannelType, SlashCommandBuilder, EmbedBuilder, AttachmentBuilder, type TextChannel, type GuildMember } from 'discord.js';
 import { Store, canManage } from './core.ts';
-import { TicketService } from './ticket.ts';
+import { TicketService, isTicketChannel } from './ticket.ts';
 import { Security } from './security.ts';
 import { Control } from './control.ts';
 import { join } from 'node:path';
@@ -27,12 +27,15 @@ const commands=[
 client.once(Events.ClientReady,()=>handle('ready',async()=>{
   const g=await client.guilds.fetch(guildId);await g.commands.set(commands);console.log('NutGuard online:',client.user?.tag);
   const available=await g.channels.fetch();for(const ch of available.values()){
-    if(ch?.type===ChannelType.GuildText&&tickets.candidate(ch,store.config())){const t=store.ticket(ch.id);if(!t||!t.panelMessage)await tickets.detect(ch).catch(e=>error('ticket-recover',e));}
+    if(isTicketChannel(ch)&&tickets.candidate(ch,store.config())){const t=store.ticket(ch.id);if(!t||!t.panelMessage)await tickets.detect(ch).catch(e=>error('ticket-recover',e));}
   }
+  const active=await g.channels.fetchActiveThreads();
+  for(const ch of active.threads.values())if(isTicketChannel(ch)&&tickets.candidate(ch,store.config()))await tickets.detect(ch).catch(e=>error('thread-recover',e));
 }));
+client.on(Events.ThreadCreate,ch=>{if(isTicketChannel(ch)&&isGuild(ch.guildId))handle('ticket-thread-create',async()=>{await new Promise(r=>setTimeout(r,1500));await tickets.detect(ch);});});
 client.on(Events.ChannelCreate,ch=>{if(ch.type===ChannelType.GuildText&&isGuild(ch.guildId))handle('ticket-create',async()=>{await new Promise(r=>setTimeout(r,1500));await tickets.detect(ch);});});
 client.on(Events.ChannelDelete,ch=>{if('guildId' in ch&&isGuild(ch.guildId)){const t=store.ticket(ch.id);if(t&&t.stage!=='completed'&&t.stage!=='cancelled')handle('premature-close',()=>security.log(ch.guild,'ticket-closed-early','system','Ticket '+ch.id+' ถูกปิดก่อนบันทึก TXT; ไม่สามารถรับประกันการกู้ข้อความ'));}});
-client.on(Events.MessageCreate,m=>{if(!m.inGuild()||!isGuild(m.guildId))return;handle('message',async()=>{const c=store.config();if(m.author.bot&&m.author.id===c.ticketBotId&&m.channel.type===ChannelType.GuildText)await tickets.detect(m.channel,true);else await security.message(m);});});
+client.on(Events.MessageCreate,m=>{if(!m.inGuild()||!isGuild(m.guildId))return;handle('message',async()=>{const c=store.config();if(m.author.bot&&m.author.id===c.ticketBotId&&isTicketChannel(m.channel))await tickets.detect(m.channel,true);else await security.message(m);});});
 client.on(Events.GuildAuditLogEntryCreate,(e,g)=>{if(isGuild(g.id))handle('audit',()=>security.audit(e,g));});
 client.on(Events.GuildMemberUpdate,(_old,m)=>{if(isGuild(m.guild.id))handle('impersonation',()=>security.impersonation(m));});
 client.on(Events.GuildMemberAdd,m=>{if(!isGuild(m.guild.id))return;handle('join',async()=>{await security.join(m);await welcome(m);});});
@@ -49,7 +52,7 @@ client.on(Events.InteractionCreate,i=>{if(!isGuild(i.guildId)||!i.inGuild())retu
       if(i.commandName==='payment')await tickets.interact(i);
       else if(i.commandName==='ticket-bind'){
         await i.deferReply({flags:64});const g=i.guild!;const m=await g.members.fetch(i.user.id);if(!canManage(g.ownerId,m.id,[...m.roles.cache.keys()],store.config()))throw Error('เฉพาะ Manager หรือ Owner');
-        if(i.channel?.type!==ChannelType.GuildText)throw Error('ต้องใช้ในห้อง Ticket');await tickets.bind(i.channel,i.options.getUser('customer',true).id,m.id);await i.editReply('ผูก Ticket เรียบร้อย');
+        if(!isTicketChannel(i.channel))throw Error('ต้องใช้ในห้อง Ticket');await tickets.bind(i.channel,i.options.getUser('customer',true).id,m.id);await i.editReply('ผูก Ticket เรียบร้อย');
       }else await control.interact(i);
     }else if(i.isButton()||i.isStringSelectMenu()||i.isUserSelectMenu()||i.isModalSubmit()){
       if(i.customId.startsWith('t:'))await tickets.interact(i);else if(i.customId.startsWith('c:'))await control.interact(i);
