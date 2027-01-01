@@ -29,7 +29,9 @@ test('K/M amount parsing and exact satang calculation',()=>{
 test('personal payment PIN: salted hashes, independent identities, lockout and revoke',()=>{
   const s=new Store(':memory:');
   assert.throws(()=>s.verifyPaymentPin('a','123456'));
-  assert.throws(()=>s.setPaymentPin('a','123'));
+  for(const bad of ['12','1234567890123','12a',''])assert.throws(()=>s.setPaymentPin('a',bad));
+  s.setPaymentPin('short','007');s.verifyPaymentPin('short','007');
+  s.setPaymentPin('long','012345678912');s.verifyPaymentPin('long','012345678912');
   s.setPaymentPin('a','987654');s.setPaymentPin('b','987654');
   assert.notDeepEqual(s.get('payment-pin:a',null),s.get('payment-pin:b',null));
   assert.ok(!JSON.stringify(s.get('payment-pin:a',null)).includes('987654'));

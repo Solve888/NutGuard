@@ -27,12 +27,12 @@ test('lockdown preserves pre-existing permission and restores after lock',async(
 
 test('payment confirmation rejects customers, stale cards and old button; valid PIN accounts exactly once',async()=>{
   const s=new Store(':memory:');const c=s.config();c.staffRoles=['staff'];c.accountingChannel='acc';s.set('config',c);
-  const svc=new TicketService(s,'.');const t=blankTicket('ticket','customer');claim(t,'admin','Admin');applyQuote(t,'a',{name:'FiveM',satang:12000},100);t.stage='awaiting';t.paymentMessage='p1';s.save(t);s.setPaymentPin('admin','785432');
+  const svc=new TicketService(s,'.');const t=blankTicket('ticket','customer');claim(t,'admin','Admin');applyQuote(t,'a',{name:'FiveM',satang:12000},100);t.stage='awaiting';t.paymentMessage='p1';s.save(t);s.setPaymentPin('admin','785');
   let accounts=0,panels=0,deletions=0;
   svc.account=async()=>{accounts++;return {} as any;};svc.panel=async()=>{panels++;};svc.refreshPayment=async()=>{};
   const guild={ownerId:'owner',members:{fetch:async({user}:any)=>({id:user,displayName:user,roles:{cache:new Collection(user==='admin'?[['staff',{}]]:[])}})}};
   const ch={id:'ticket',type:ChannelType.GuildText,guild};
-  function interaction(user:string,customId:string,pin='785432',message='p1'){return {user:{id:user},customId,message:{id:message},channel:ch,fields:{getTextInputValue:()=>pin},deferReply:async()=>{},deleteReply:async()=>{deletions++;},showModal:async(m:any)=>{m.toJSON();}};}
+  function interaction(user:string,customId:string,pin='785',message='p1'){return {user:{id:user},customId,message:{id:message},channel:ch,fields:{getTextInputValue:()=>pin},deferReply:async()=>{},deleteReply:async()=>{deletions++;},showModal:async(m:any)=>{const modal=m.toJSON();assert.equal(modal.components[0].components[0].min_length,3);assert.equal(modal.components[0].components[0].max_length,12);}};}
   await assert.rejects(()=>svc.interact(interaction('customer','t:confirm-payment')),/เฉพาะ/);
   await assert.rejects(()=>svc.interact(interaction('admin','t:paid')),/payment/);
   await assert.rejects(()=>svc.interact(interaction('admin','t:payment-pin:stale')),/ไม่พร้อม/);
@@ -46,7 +46,7 @@ test('payment confirmation rejects customers, stale cards and old button; valid 
   await assert.rejects(()=>svc.interact(interaction('admin','t:payment-pin:p1')),/ไม่พร้อม/);
   assert.equal(s.ticket('ticket')!.stage,'paid');assert.equal(accounts,1);assert.equal(panels,1);assert.equal(deletions,1);
   assert.deepEqual(s.report(0,Date.now()+1),{count:1,total:1200});
-  assert.ok(!JSON.stringify(s.db.prepare('SELECT * FROM logs').all()).includes('785432'));
+  assert.deepEqual(s.db.prepare('SELECT event, actor, detail FROM logs').all().map(r=>[r.event,r.actor,JSON.parse(String(r.detail))]),[['payment','admin',{ticket:'ticket',total:1200}]]);
   s.db.close();
 });
 test('control navigation and save edits a single dashboard; security groups do not change unrelated rules',async()=>{

@@ -61,7 +61,7 @@ client.on(Events.InteractionCreate,i=>{if(!isGuild(i.guildId)||!i.inGuild())retu
   }catch(e){
     const sensitive=i.isModalSubmit()&&(i.customId.startsWith('t:payment-pin:')||i.customId.startsWith('c:save:pinSet:'));
     const raw=String(e instanceof Error?e.message:e);
-    const allowedPinErrors=['รหัสยืนยันต้องเป็นตัวเลข 6–12 หลัก','ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม','ลองรหัสผิดหลายครั้ง กรุณารอ 10 นาทีหรือติดต่อ Owner','รหัสยืนยันไม่ถูกต้อง','เฉพาะผู้รับงานหรือ Manager','รายการนี้ไม่พร้อมยืนยันยอด','รายการยังไม่พร้อมยืนยันยอด','เฉพาะ Owner','สมาชิกไม่มีสิทธิ์แอดมิน','ห้องบัญชีไม่พร้อม'];
+    const allowedPinErrors=['รหัสยืนยันต้องเป็นตัวเลข 3–12 หลัก','ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม','ลองรหัสผิดหลายครั้ง กรุณารอ 10 นาทีหรือติดต่อ Owner','รหัสยืนยันไม่ถูกต้อง','เฉพาะผู้รับงานหรือ Manager','รายการนี้ไม่พร้อมยืนยันยอด','รายการยังไม่พร้อมยืนยันยอด','เฉพาะ Owner','สมาชิกไม่มีสิทธิ์แอดมิน','ห้องบัญชีไม่พร้อม'];
     const content='⚠️ '+(sensitive&&!allowedPinErrors.includes(raw)?'ดำเนินการไม่สำเร็จ กรุณาตรวจสถานะ Ticket และลองใหม่':raw.replaceAll(token,'[redacted]').slice(0,1500));
     if(i.isRepliable()){
       // Ticket transfer's deferred update applies only to its own ephemeral menu.

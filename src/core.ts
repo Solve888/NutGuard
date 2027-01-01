@@ -59,7 +59,7 @@ export class Store {
   get<T>(k:string,fallback:T):T {const r=this.db.prepare('SELECT v FROM kv WHERE k=?').get(k);return r?JSON.parse(String(r.v)):fallback;}
   set(k:string,v:unknown){this.db.prepare('INSERT INTO kv VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k,JSON.stringify(v));}
   setPaymentPin(user:string,pin:string){
-    if(!/^\d{6,12}$/.test(pin))throw Error('รหัสยืนยันต้องเป็นตัวเลข 6–12 หลัก');
+    if(!/^\d{3,12}$/.test(pin))throw Error('รหัสยืนยันต้องเป็นตัวเลข 3–12 หลัก');
     const salt=randomBytes(16).toString('hex');
     this.set('payment-pin:'+user,{salt,hash:scryptSync(pin,salt,32).toString('hex')});
     this.set('payment-pin-attempt:'+user,{count:0,until:0});
@@ -75,7 +75,7 @@ export class Store {
     let state=this.get(key,{count:0,until:0});
     if(state.until<=now)state={count:0,until:now+600000};
     if(state.count>=5)throw Error('ลองรหัสผิดหลายครั้ง กรุณารอ 10 นาทีหรือติดต่อ Owner');
-    const valid=/^\d{6,12}$/.test(pin)&&timingSafeEqual(scryptSync(pin,record.salt,32),Buffer.from(record.hash,'hex'));
+    const valid=/^\d{3,12}$/.test(pin)&&timingSafeEqual(scryptSync(pin,record.salt,32),Buffer.from(record.hash,'hex'));
     if(!valid){state.count++;if(state.count>=5)state.until=now+600000;this.set(key,state);throw Error('รหัสยืนยันไม่ถูกต้อง');}
     this.set(key,{count:0,until:0});
   }

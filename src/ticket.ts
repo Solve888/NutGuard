@@ -184,7 +184,7 @@ export class TicketService {
       if(!assigned)throw Error('เฉพาะแอดมินผู้รับงานหรือ Manager');
       if(t.stage!=='awaiting'||i.message?.id!==t.paymentMessage)throw Error('รายการนี้ไม่พร้อมยืนยันยอด');
       if(!this.store.hasPaymentPin(m.id))throw Error('ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม');
-      await i.showModal(new ModalBuilder().setCustomId('t:payment-pin:'+t.paymentMessage).setTitle('ยืนยันการรับเงินจริง').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสยืนยันส่วนตัวของแอดมิน').setStyle(TextInputStyle.Short).setMinLength(6).setMaxLength(12).setRequired(true))));return;
+      await i.showModal(new ModalBuilder().setCustomId('t:payment-pin:'+t.paymentMessage).setTitle('ยืนยันการรับเงินจริง').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสยืนยันส่วนตัว (3–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(3).setMaxLength(12).setRequired(true))));return;
     }
     if(action==='transfer'){
       if(!assigned||!t.staff)throw Error('ไม่มีสิทธิ์โอนงาน');

@@ -75,7 +75,7 @@ export class Control {
       f('Manager',c.managerRoles.map(id=>'<@&'+id+'>').join(' ').slice(0,1000)||'ยังไม่ตั้ง',false);f('Staff',c.staffRoles.map(id=>'<@&'+id+'>').join(' ').slice(0,1000)||'ยังไม่ตั้ง',false);
       components.push(row(btn('roles','กำหนดสิทธิ์'),nav('pin','รหัสยืนยันชำระเงิน',ButtonStyle.Primary)),back());
     }else if(page==='pin'){
-      embed.setDescription('Owner เท่านั้นที่เพิ่ม เปลี่ยน หรือลบรหัสของแอดมินแต่ละคน • รหัสตัวเลข 6–12 หลัก ใช้ยืนยันการรับเงินจริง ไม่ใช่รหัส Discord');
+      embed.setDescription('Owner เท่านั้นที่เพิ่ม เปลี่ยน หรือลบรหัสของแอดมินแต่ละคน • รหัสตัวเลข 3–12 หลักสำหรับปุ่มชำระเงินสำเร็จ (แนะนำ 8–12 หลัก) ไม่ใช่รหัส Discord');
       const enrolled=this.store.db.prepare("SELECT k FROM kv WHERE k LIKE 'payment-pin:%' ORDER BY k").all().map(r=>String(r.k).slice('payment-pin:'.length));
       f('ตั้งรหัสแล้ว',enrolled.length+' คน',false);
       if(enrolled.length)f('บัญชีที่มีรหัส',enrolled.slice(0,25).map(id=>'<@'+id+'>').join(' ').slice(0,1000)+(enrolled.length>25?' …':''),false);
@@ -125,7 +125,7 @@ export class Control {
       const target=await g.members.fetch({user:i.values[0],force:true});
       if(target.user.bot||(action==='pinSet'&&!canStaff(g.ownerId,target.id,[...target.roles.cache.keys()],c)))throw Error('เลือกสมาชิกที่มีสิทธิ์แอดมิน NutGuard');
       if(action==='pinSet'){
-        await i.showModal(new ModalBuilder().setCustomId('c:save:pinSet:'+target.id).setTitle('ตั้งรหัสยืนยันของแอดมิน').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสส่วนตัว (6–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(6).setMaxLength(12).setRequired(true))));return;
+        await i.showModal(new ModalBuilder().setCustomId('c:save:pinSet:'+target.id).setTitle('ตั้งรหัสยืนยันของแอดมิน').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสส่วนตัว (3–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(3).setMaxLength(12).setRequired(true))));return;
       }
       await i.showModal(modal('pinRemove:'+target.id,'ลบรหัสยืนยัน',[field('confirm','พิมพ์ DELETE เพื่อยืนยัน','',false,true)]));return;
     }
