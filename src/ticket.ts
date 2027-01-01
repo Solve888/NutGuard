@@ -1,7 +1,9 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, type Guild, type TextChannel, type Interaction } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, type Guild, type TextChannel, type PrivateThreadChannel, type Interaction } from 'discord.js';
 import { type Store, type Ticket, type Config, decimal, amount, thb, claim, transfer, applyQuote, markPaid, blankTicket, canStaff, canManage, Serial } from './core.ts';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
+export type TicketChannel=TextChannel|PrivateThreadChannel;
+export function isTicketChannel(ch: any): ch is TicketChannel {return ch?.type===ChannelType.GuildText||ch?.type===ChannelType.PrivateThread;}
 const safe={parse:[] as never[]};
 const button=(id:string,label:string,style=ButtonStyle.Secondary,disabled=false)=>new ButtonBuilder().setCustomId('t:'+id).setLabel(label).setStyle(style).setDisabled(disabled);
 const row=(...b:ButtonBuilder[])=>new ActionRowBuilder<ButtonBuilder>().addComponents(b);
@@ -14,15 +16,31 @@ const summary=(t:Ticket)=>new EmbedBuilder().setColor(t.stage==='completed'||t.s
 export class TicketService {
   store:Store; serial=new Serial(); dir:string;
   constructor(store:Store,dir:string){this.store=store;this.dir=dir;}
-  candidate(ch:TextChannel,c:Config){return ch.type===ChannelType.GuildText&&!!ch.parentId&&c.ticketCategories.includes(ch.parentId)&&ch.permissionOverwrites.cache.get(ch.guild.id)?.deny.has(PermissionFlagsBits.ViewChannel)===true;}
-  async infer(ch:TextChannel,c:Config){
+  candidate(ch:TicketChannel,c:Config){if(ch.type===ChannelType.PrivateThread)return !!ch.parent&&c.ticketCategories.includes(ch.parent.parentId??'')&&ch.ownerId===c.ticketBotId&&!ch.archived&&!ch.locked;return ch.type===ChannelType.GuildText&&!!ch.parentId&&c.ticketCategories.includes(ch.parentId)&&ch.permissionOverwrites.cache.get(ch.guild.id)?.deny.has(PermissionFlagsBits.ViewChannel)===true;}
+  async infer(ch:TicketChannel,c:Config){
+    if(ch.type===ChannelType.PrivateThread){
+      const messages=await ch.messages.fetch({limit:30});
+      const owners=new Set<string>();
+      for(const m of messages.values()){
+        if(m.author.id!==c.ticketBotId||!m.author.bot)continue;
+        for(const e of m.embeds)for(const field of e.fields){
+          if(!['คนเปิด','ผู้เปิด','opened by','ticket owner'].includes(field.name.trim().toLowerCase()))continue;
+          const match=field.value.trim().match(/^<@!?(\d{17,20})>$/);
+          if(match)owners.add(match[1]);
+        }
+      }
+      if(owners.size!==1)return null;
+      const id=[...owners][0];const member=await ch.guild.members.fetch(id).catch(()=>null);
+      if(!member||member.user.bot||!await ch.members.fetch(id).catch(()=>null))return null;
+      return id;
+    }
     const candidates=ch.permissionOverwrites.cache.filter(o=>o.type===1&&o.allow.has(PermissionFlagsBits.ViewChannel));
     const members=await Promise.all(candidates.map(async o=>ch.guild.members.fetch(o.id).catch(()=>null)));
     if(members.some(m=>!m))return null;
     const customers=members.filter(m=>m&&!m.user.bot&&!canStaff(ch.guild.ownerId,m.id,[...m.roles.cache.keys()],c));
     return customers.length===1?customers[0]!.id:null;
   }
-  async detect(ch:TextChannel,verified=false){
+  async detect(ch:TicketChannel,verified=false){
     return this.serial.run(ch.id,async()=>{
       const c=this.store.config();if(!this.candidate(ch,c)||!c.ticketBotId)return;
       let t=this.store.ticket(ch.id);if(t){if(!t.panelMessage)await this.panel(ch,t);return;}
@@ -35,9 +53,9 @@ export class TicketService {
       t=blankTicket(ch.id,owner);this.store.save(t);await this.panel(ch,t);
     });
   }
-  async bind(ch:TextChannel,id:string,actor:string){
+  async bind(ch:TicketChannel,id:string,actor:string){
     return this.serial.run(ch.id,async()=>{const c=this.store.config();if(!this.candidate(ch,c))throw Error('ต้องอยู่ในห้อง Ticket ส่วนตัวที่ตั้งค่าไว้');if(this.store.ticket(ch.id))throw Error('ห้องนี้ผูก Ticket แล้ว');
-      const m=await ch.guild.members.fetch(id);if(m.user.bot||!ch.permissionsFor(m)?.has(PermissionFlagsBits.ViewChannel))throw Error('ลูกค้าไม่มีสิทธิ์เข้าห้อง');const t=blankTicket(ch.id,id);this.store.save(t);this.store.log('ticket-bind',actor,{id:ch.id,customer:id});await this.panel(ch,t);});
+      const m=await ch.guild.members.fetch(id);if(m.user.bot||!ch.permissionsFor(m)?.has(PermissionFlagsBits.ViewChannel)||(ch.type===ChannelType.PrivateThread&&!await ch.members.fetch(id).catch(()=>null)))throw Error('ลูกค้าไม่มีสิทธิ์เข้าห้อง');const t=blankTicket(ch.id,id);this.store.save(t);this.store.log('ticket-bind',actor,{id:ch.id,customer:id});await this.panel(ch,t);});
   }
   components(t:Ticket,c:Config){
     const comps:any[]=[];
@@ -52,7 +70,7 @@ export class TicketService {
     }
     return comps;
   }
-  async panel(ch:TextChannel,t:Ticket){
+  async panel(ch:TicketChannel,t:Ticket){
     const payload={embeds:[summary(t)],components:this.components(t,this.store.config()),allowedMentions:safe};
     if(t.panelMessage){const p=await ch.messages.fetch(t.panelMessage).catch(()=>null);if(p){await p.edit(payload);return;}}
     const recent=await ch.messages.fetch({limit:50});const p=recent.find(m=>m.author.id===ch.client.user?.id&&m.embeds.some(e=>e.footer?.text==='Ticket '+t.id));
@@ -75,13 +93,13 @@ export class TicketService {
     t.logPending=true;this.store.save(t);
     const m=await ch.send({embeds:[embed],allowedMentions:safe,nonce:'a'+t.id,enforceNonce:true});t.accountMessage=m.id;t.logPending=false;this.store.save(t);return {ch,m,embed};
   }
-  async payment(ch:TextChannel,t:Ticket){
+  async payment(ch:TicketChannel,t:Ticket){
     if(!['quoted','awaiting'].includes(t.stage)||!t.staff||!t.total)throw Error('ต้องคำนวณราคาและรับงานก่อน');const c=this.store.config();
     const file=join(this.dir,'payment-image');if(!c.paymentImage||!existsSync(file))throw Error('กรุณาตั้งรูปชำระเงินในห้องตั้งค่าก่อน');
     const embed=new EmbedBuilder().setColor(0xeab308).setTitle('ช่องทางชำระเงิน').setDescription('ยอดที่ต้องชำระ: **'+thb(t.total)+'**\nโปรดชำระแล้วแจ้งแอดมิน').setImage('attachment://payment.'+c.paymentImage);
     await ch.send({embeds:[embed],files:[new AttachmentBuilder(file,{name:'payment.'+c.paymentImage})],allowedMentions:safe});t.stage='awaiting';this.store.save(t);await this.panel(ch,t);
   }
-  async transcript(ch:TextChannel,t:Ticket){
+  async transcript(ch:TicketChannel,t:Ticket){
     const lines:string[]=[];let before:string|undefined;
     for(let page=0;;page++){
       if(page>=1000)throw Error('ประวัติยาวเกิน 100,000 ข้อความ ไม่ได้ปิดงาน');
@@ -93,16 +111,16 @@ export class TicketService {
     if(b.length>7*1024*1024)throw Error('ไฟล์ TXT เกิน 7 MB ไม่ปิดงานจนกว่าจะจัดการประวัติ');
     return new AttachmentBuilder(b,{name:'ticket-'+t.id+'.txt'});
   }
-  async complete(ch:TextChannel,t:Ticket){
+  async complete(ch:TicketChannel,t:Ticket){
     if(t.stage!=='paid')throw Error('ต้องยืนยันการชำระก่อน');
     const a=await this.account(ch.guild,t);const next={...t,stage:'completed' as const,completed:Date.now()};const file=await this.transcript(ch,next);
     const embed=a.embed.setTitle('รายการขายสำเร็จ').setColor(0x22c55e);embed.spliceFields(8,1,{name:'ปิดงาน',value:stamp(next.completed),inline:true});
     await a.m.edit({embeds:[embed],files:[file],attachments:[],allowedMentions:safe});
     this.store.save(next);this.store.log('completed',t.staff,t.id);
-    await this.panel(ch,next);await ch.send({content:'บันทึกบัญชีและ TXT สำเร็จแล้ว สามารถปิดห้องผ่าน Ticket Tool ได้',allowedMentions:safe});
+    await this.panel(ch,next);await ch.send({content:'บันทึกบัญชีและ TXT สำเร็จแล้ว สามารถปิดห้องผ่านบอท Ticket ได้',allowedMentions:safe});
   }
   async interact(i:any){
-    const ch=i.channel as TextChannel;if(!ch||ch.type!==ChannelType.GuildText)throw Error('ใช้ในห้อง Ticket เท่านั้น');
+    const ch=i.channel;if(!isTicketChannel(ch))throw Error('ใช้ในห้อง Ticket เท่านั้น');
     let t=this.store.ticket(ch.id);if(!t)throw Error('ไม่พบ Ticket');
     const c=this.store.config();const m=await ch.guild.members.fetch(i.user.id);const roles=[...m.roles.cache.keys()];
     const staff=canStaff(ch.guild.ownerId,m.id,roles,c), manager=canManage(ch.guild.ownerId,m.id,roles,c);
@@ -124,11 +142,11 @@ export class TicketService {
         if(i.user.id!==t.customer&&!currentAssigned)throw Error('ไม่มีสิทธิ์');const key=i.customId.split(':')[2];const rates=this.store.config().rates;const rate=Object.hasOwn(rates,key)?rates[key]:undefined;if(!rate)throw Error('เรทถูกลบแล้ว');
         applyQuote(t,key,rate,decimal(i.fields.getTextInputValue('amount'),3,1000000000));this.store.save(t);this.store.log('quote',m.id,{id:t.id,total:t.total});
       }else if(action==='claim'){if(!currentStaff)throw Error('เฉพาะแอดมิน');claim(t,m.id,m.displayName);this.store.save(t);this.store.log('claim',m.id,t.id);}
-      else if(action==='transferTo'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์โอน');const dest=await ch.guild.members.fetch(i.values[0]);if(dest.user.bot||!canStaff(ch.guild.ownerId,dest.id,[...dest.roles.cache.keys()],this.store.config())||!ch.permissionsFor(dest)?.has(PermissionFlagsBits.ViewChannel))throw Error('ปลายทางไม่ใช่แอดมินที่เข้าห้องได้');const old=t.staff;transfer(t,dest.id,dest.displayName);this.store.save(t);this.store.log('transfer',m.id,{id:t.id,old,next:dest.id});}
+      else if(action==='transferTo'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์โอน');const dest=await ch.guild.members.fetch(i.values[0]);if(dest.user.bot||!canStaff(ch.guild.ownerId,dest.id,[...dest.roles.cache.keys()],this.store.config())||!ch.permissionsFor(dest)?.has(PermissionFlagsBits.ViewChannel)||(ch.type===ChannelType.PrivateThread&&!await ch.members.fetch(dest.id).catch(()=>null)))throw Error('ปลายทางไม่ใช่แอดมินที่เข้าห้องได้');const old=t.staff;transfer(t,dest.id,dest.displayName);this.store.save(t);this.store.log('transfer',m.id,{id:t.id,old,next:dest.id});}
       else if(action==='payment'){if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');await this.payment(ch,t);}
       else if(action==='paid'){if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');const c=this.store.config();if(markPaid(t,m.id,c.accountingChannel)){this.store.save(t);this.store.log('payment',m.id,{ticket:t.id,total:t.total});await this.panel(ch,t);}await this.account(ch.guild,t);}
       else if(action==='sync'){if(!currentAssigned||t.stage!=='paid')throw Error('ไม่มีสิทธิ์');await this.account(ch.guild,t);}
-      else if(action==='complete'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์');await this.complete(ch,t);await i.editReply('ปิดงานสำเร็จ กรุณาปิดห้องผ่าน Ticket Tool');return;}
+      else if(action==='complete'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์');await this.complete(ch,t);await i.editReply('ปิดงานสำเร็จ กรุณาปิดห้องผ่านบอท Ticket');return;}
       else if(action==='cancel'){if(!currentAssigned||['paid','completed','cancelled'].includes(t.stage))throw Error('ยกเลิกไม่ได้');t.stage='cancelled';this.store.save(t);this.store.log('cancel',m.id,t.id);}
       else throw Error('คำสั่งไม่รองรับ');
       await this.panel(ch,t);await i.editReply('บันทึกสำเร็จ');
