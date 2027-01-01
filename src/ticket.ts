@@ -1,0 +1,137 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, type Guild, type TextChannel, type Interaction } from 'discord.js';
+import { type Store, type Ticket, type Config, decimal, amount, thb, claim, transfer, applyQuote, markPaid, blankTicket, canStaff, canManage, Serial } from './core.ts';
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+const safe={parse:[] as never[]};
+const button=(id:string,label:string,style=ButtonStyle.Secondary,disabled=false)=>new ButtonBuilder().setCustomId('t:'+id).setLabel(label).setStyle(style).setDisabled(disabled);
+const row=(...b:ButtonBuilder[])=>new ActionRowBuilder<ButtonBuilder>().addComponents(b);
+const statuses={draft:'เลือกรายการ',quoted:'สรุปราคา',awaiting:'รอชำระ / ตรวจยอด',paid:'ชำระแล้ว รอส่งเงิน M',completed:'เสร็จสิ้น',cancelled:'ยกเลิก'};
+const stamp=(ms:number)=>ms?new Date(ms).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'}):'-';
+const summary=(t:Ticket)=>new EmbedBuilder().setColor(t.stage==='completed'||t.stage==='paid'?0x22c55e:0xeab308).setTitle('NutGuard • '+statuses[t.stage]).addFields(
+  {name:'ลูกค้า',value:'<@'+t.customer+'>',inline:true},{name:'ผู้รับงาน',value:t.staff?'<@'+t.staff+'> · '+t.staffName.slice(0,120):'ยังไม่มี',inline:true},
+  {name:'เซิร์ฟเวอร์',value:t.serverName||'-',inline:true},{name:'จำนวน',value:t.amountMilli?amount(t.amountMilli)+' M':'-',inline:true},
+  {name:'เรท',value:t.rate?thb(t.rate)+'/M':'-',inline:true},{name:'ยอดสุทธิ',value:t.total?thb(t.total):'-',inline:true}).setFooter({text:'Ticket '+t.id});
+export class TicketService {
+  store:Store; serial=new Serial(); dir:string;
+  constructor(store:Store,dir:string){this.store=store;this.dir=dir;}
+  candidate(ch:TextChannel,c:Config){return ch.type===ChannelType.GuildText&&!!ch.parentId&&c.ticketCategories.includes(ch.parentId)&&ch.permissionOverwrites.cache.get(ch.guild.id)?.deny.has(PermissionFlagsBits.ViewChannel)===true;}
+  async infer(ch:TextChannel,c:Config){
+    const candidates=ch.permissionOverwrites.cache.filter(o=>o.type===1&&o.allow.has(PermissionFlagsBits.ViewChannel));
+    const members=await Promise.all(candidates.map(async o=>ch.guild.members.fetch(o.id).catch(()=>null)));
+    if(members.some(m=>!m))return null;
+    const customers=members.filter(m=>m&&!m.user.bot&&!canStaff(ch.guild.ownerId,m.id,[...m.roles.cache.keys()],c));
+    return customers.length===1?customers[0]!.id:null;
+  }
+  async detect(ch:TextChannel,verified=false){
+    return this.serial.run(ch.id,async()=>{
+      const c=this.store.config();if(!this.candidate(ch,c)||!c.ticketBotId)return;
+      let t=this.store.ticket(ch.id);if(t){if(!t.panelMessage)await this.panel(ch,t);return;}
+      if(!verified){
+        // Require an actual Ticket Tool message, not an untrusted channel name.
+        const messages=await ch.messages.fetch({limit:30});
+        if(!messages.some(m=>m.author.id===c.ticketBotId&&m.author.bot))return;
+      }
+      const owner=await this.infer(ch,c);if(!owner){this.store.log('ticket-owner-ambiguous','system',ch.id);return;}
+      t=blankTicket(ch.id,owner);this.store.save(t);await this.panel(ch,t);
+    });
+  }
+  async bind(ch:TextChannel,id:string,actor:string){
+    return this.serial.run(ch.id,async()=>{const c=this.store.config();if(!this.candidate(ch,c))throw Error('ต้องอยู่ในห้อง Ticket ส่วนตัวที่ตั้งค่าไว้');if(this.store.ticket(ch.id))throw Error('ห้องนี้ผูก Ticket แล้ว');
+      const m=await ch.guild.members.fetch(id);if(m.user.bot||!ch.permissionsFor(m)?.has(PermissionFlagsBits.ViewChannel))throw Error('ลูกค้าไม่มีสิทธิ์เข้าห้อง');const t=blankTicket(ch.id,id);this.store.save(t);this.store.log('ticket-bind',actor,{id:ch.id,customer:id});await this.panel(ch,t);});
+  }
+  components(t:Ticket,c:Config){
+    const comps:any[]=[];
+    if(['draft','quoted'].includes(t.stage)&&Object.keys(c.rates).length){
+      const select=new StringSelectMenuBuilder().setCustomId('t:server').setPlaceholder('เลือกเซิร์ฟเวอร์ FiveM').addOptions(Object.entries(c.rates).slice(0,25).map(([value,r])=>({label:r.name.slice(0,100),value,description:thb(r.satang)+'/M'})));
+      comps.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select));
+    }
+    if(!['completed','cancelled'].includes(t.stage)){
+      comps.push(row(button('claim','รับงาน',ButtonStyle.Success,!!t.staff),button('transfer','โอนงาน',ButtonStyle.Secondary,!t.staff),button('cancel','ยกเลิกงาน',ButtonStyle.Danger,t.stage==='paid')));
+      if(t.stage==='awaiting') comps.push(row(button('paid','ยืนยันยอดเงินจริง',ButtonStyle.Success)));
+      if(t.stage==='paid')comps.push(row(button('complete','ส่งเงิน M แล้ว / ปิดงาน',ButtonStyle.Success),button('sync','ซิงก์บัญชี')));
+    }
+    return comps;
+  }
+  async panel(ch:TextChannel,t:Ticket){
+    const payload={embeds:[summary(t)],components:this.components(t,this.store.config()),allowedMentions:safe};
+    if(t.panelMessage){const p=await ch.messages.fetch(t.panelMessage).catch(()=>null);if(p){await p.edit(payload);return;}}
+    const recent=await ch.messages.fetch({limit:50});const p=recent.find(m=>m.author.id===ch.client.user?.id&&m.embeds.some(e=>e.footer?.text==='Ticket '+t.id));
+    if(p){t.panelMessage=p.id;this.store.save(t);await p.edit(payload);return;}
+    const sent=await ch.send({...payload,nonce:'p'+t.id,enforceNonce:true});t.panelMessage=sent.id;this.store.save(t);
+  }
+  async account(g:Guild,t:Ticket){
+    const ch=await g.channels.fetch(t.accountChannel);if(!ch||ch.type!==ChannelType.GuildText)throw Error('ห้องบัญชีไม่พร้อม');
+    const embed=summary(t).setTitle(t.stage==='completed'?'รายการขายสำเร็จ':'รับเงินแล้ว').addFields({name:'รับงาน',value:stamp(t.claimed),inline:true},{name:'รับเงิน',value:stamp(t.paid),inline:true},{name:'ปิดงาน',value:stamp(t.completed),inline:true},{name:'ผู้ยืนยันยอด',value:'<@'+t.paymentActor+'>'}).setFooter({text:'NutGuard account '+t.id});
+    if(t.accountMessage){const m=await ch.messages.fetch(t.accountMessage);return {ch,m,embed};}
+    // Reconcile an uncertain network result before retrying; never blindly post duplicates.
+    let before:string|undefined; let found:any;let complete=false;
+    for(let page=0;page<100;page++){
+      const list=await ch.messages.fetch({limit:100,...(before?{before}:{})});for(const m of list.values())if(m.author.id===g.client.user?.id&&m.embeds.some(e=>e.footer?.text==='NutGuard account '+t.id)){found=m;break;}
+      const oldest=list.last();if(found||list.size<100||!oldest||oldest.createdTimestamp<t.paid-60000){complete=true;break;}before=oldest.id;
+    }
+    if(found){t.accountMessage=found.id;t.logPending=false;this.store.save(t);return {ch,m:found,embed};}
+    if(!complete)throw Error('ค้นหาบัญชีเดิมไม่ครบ กรุณาตรวจสอบ Log ก่อนลองใหม่');
+    if(t.logPending)throw Error('ส่งบัญชีครั้งก่อนยังไม่ยืนยันผล ไม่สร้างซ้ำอัตโนมัติ ให้ผู้ดูแลตรวจสอบ');
+    t.logPending=true;this.store.save(t);
+    const m=await ch.send({embeds:[embed],allowedMentions:safe,nonce:'a'+t.id,enforceNonce:true});t.accountMessage=m.id;t.logPending=false;this.store.save(t);return {ch,m,embed};
+  }
+  async payment(ch:TextChannel,t:Ticket){
+    if(!['quoted','awaiting'].includes(t.stage)||!t.staff||!t.total)throw Error('ต้องคำนวณราคาและรับงานก่อน');const c=this.store.config();
+    const file=join(this.dir,'payment-image');if(!c.paymentImage||!existsSync(file))throw Error('กรุณาตั้งรูปชำระเงินในห้องตั้งค่าก่อน');
+    const embed=new EmbedBuilder().setColor(0xeab308).setTitle('ช่องทางชำระเงิน').setDescription('ยอดที่ต้องชำระ: **'+thb(t.total)+'**\nโปรดชำระแล้วแจ้งแอดมิน').setImage('attachment://payment.'+c.paymentImage);
+    await ch.send({embeds:[embed],files:[new AttachmentBuilder(file,{name:'payment.'+c.paymentImage})],allowedMentions:safe});t.stage='awaiting';this.store.save(t);await this.panel(ch,t);
+  }
+  async transcript(ch:TextChannel,t:Ticket){
+    const lines:string[]=[];let before:string|undefined;
+    for(let page=0;;page++){
+      if(page>=1000)throw Error('ประวัติยาวเกิน 100,000 ข้อความ ไม่ได้ปิดงาน');
+      const batch=await ch.messages.fetch({limit:100,...(before?{before}:{})});if(!batch.size)break;
+      for(const m of batch.values())lines.push('['+new Date(m.createdTimestamp).toISOString()+'] '+m.author.tag+' ('+m.author.id+'): '+m.content+'\n'+m.attachments.map(a=>'[attachment] '+a.name+' '+a.url).join('\n')+(m.embeds.length?'\n[embed] '+m.embeds.map(e=>JSON.stringify(e.toJSON())).join('\n'):''));
+      if(batch.size<100)break;before=batch.last()!.id;
+    }
+    const b=Buffer.from('NUTGUARD TICKET TRANSCRIPT\n'+JSON.stringify(t,null,2)+'\n\nCHAT HISTORY (UTC)\n'+lines.reverse().join('\n\n'),'utf8');
+    if(b.length>7*1024*1024)throw Error('ไฟล์ TXT เกิน 7 MB ไม่ปิดงานจนกว่าจะจัดการประวัติ');
+    return new AttachmentBuilder(b,{name:'ticket-'+t.id+'.txt'});
+  }
+  async complete(ch:TextChannel,t:Ticket){
+    if(t.stage!=='paid')throw Error('ต้องยืนยันการชำระก่อน');
+    const a=await this.account(ch.guild,t);const next={...t,stage:'completed' as const,completed:Date.now()};const file=await this.transcript(ch,next);
+    const embed=a.embed.setTitle('รายการขายสำเร็จ').setColor(0x22c55e);embed.spliceFields(8,1,{name:'ปิดงาน',value:stamp(next.completed),inline:true});
+    await a.m.edit({embeds:[embed],files:[file],attachments:[],allowedMentions:safe});
+    this.store.save(next);this.store.log('completed',t.staff,t.id);
+    await this.panel(ch,next);await ch.send({content:'บันทึกบัญชีและ TXT สำเร็จแล้ว สามารถปิดห้องผ่าน Ticket Tool ได้',allowedMentions:safe});
+  }
+  async interact(i:any){
+    const ch=i.channel as TextChannel;if(!ch||ch.type!==ChannelType.GuildText)throw Error('ใช้ในห้อง Ticket เท่านั้น');
+    let t=this.store.ticket(ch.id);if(!t)throw Error('ไม่พบ Ticket');
+    const c=this.store.config();const m=await ch.guild.members.fetch(i.user.id);const roles=[...m.roles.cache.keys()];
+    const staff=canStaff(ch.guild.ownerId,m.id,roles,c), manager=canManage(ch.guild.ownerId,m.id,roles,c);
+    const assigned=staff&&(t.staff===m.id||manager);const action=i.customId?.split(':')[1]||i.commandName;
+    if(action==='server'){
+      if(i.user.id!==t.customer&&!assigned)throw Error('เฉพาะลูกค้าหรือผู้รับงาน');if(!['draft','quoted'].includes(t.stage))throw Error('เรทถูกล็อกแล้ว');
+      const key=i.values[0];const r=Object.hasOwn(c.rates,key)?c.rates[key]:undefined;if(!r)throw Error('เรทไม่มีแล้ว');
+      const modal=new ModalBuilder().setCustomId('t:amount:'+key).setTitle('จำนวน M · '+r.name.slice(0,30)).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('จำนวน M (ทศนิยมได้ 3 ตำแหน่ง)').setStyle(TextInputStyle.Short).setMaxLength(16).setRequired(true)));
+      await i.showModal(modal);return;
+    }
+    if(action==='transfer'){
+      if(!assigned||!t.staff)throw Error('ไม่มีสิทธิ์โอนงาน');
+      await i.reply({content:'เลือกแอดมินผู้รับงานต่อ',components:[new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId('t:transferTo').setPlaceholder('เลือกแอดมิน'))],flags:64});return;
+    }
+    await i.deferReply({flags:64});
+    await this.serial.run(ch.id,async()=>{
+      t=this.store.ticket(ch.id)!;const live=this.store.config();const currentStaff=canStaff(ch.guild.ownerId,m.id,roles,live);const currentManager=canManage(ch.guild.ownerId,m.id,roles,live);const currentAssigned=currentStaff&&(t.staff===m.id||currentManager);
+      if(action==='amount'){
+        if(i.user.id!==t.customer&&!currentAssigned)throw Error('ไม่มีสิทธิ์');const key=i.customId.split(':')[2];const rates=this.store.config().rates;const rate=Object.hasOwn(rates,key)?rates[key]:undefined;if(!rate)throw Error('เรทถูกลบแล้ว');
+        applyQuote(t,key,rate,decimal(i.fields.getTextInputValue('amount'),3,1000000000));this.store.save(t);this.store.log('quote',m.id,{id:t.id,total:t.total});
+      }else if(action==='claim'){if(!currentStaff)throw Error('เฉพาะแอดมิน');claim(t,m.id,m.displayName);this.store.save(t);this.store.log('claim',m.id,t.id);}
+      else if(action==='transferTo'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์โอน');const dest=await ch.guild.members.fetch(i.values[0]);if(dest.user.bot||!canStaff(ch.guild.ownerId,dest.id,[...dest.roles.cache.keys()],this.store.config())||!ch.permissionsFor(dest)?.has(PermissionFlagsBits.ViewChannel))throw Error('ปลายทางไม่ใช่แอดมินที่เข้าห้องได้');const old=t.staff;transfer(t,dest.id,dest.displayName);this.store.save(t);this.store.log('transfer',m.id,{id:t.id,old,next:dest.id});}
+      else if(action==='payment'){if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');await this.payment(ch,t);}
+      else if(action==='paid'){if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');const c=this.store.config();if(markPaid(t,m.id,c.accountingChannel)){this.store.save(t);this.store.log('payment',m.id,{ticket:t.id,total:t.total});await this.panel(ch,t);}await this.account(ch.guild,t);}
+      else if(action==='sync'){if(!currentAssigned||t.stage!=='paid')throw Error('ไม่มีสิทธิ์');await this.account(ch.guild,t);}
+      else if(action==='complete'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์');await this.complete(ch,t);await i.editReply('ปิดงานสำเร็จ กรุณาปิดห้องผ่าน Ticket Tool');return;}
+      else if(action==='cancel'){if(!currentAssigned||['paid','completed','cancelled'].includes(t.stage))throw Error('ยกเลิกไม่ได้');t.stage='cancelled';this.store.save(t);this.store.log('cancel',m.id,t.id);}
+      else throw Error('คำสั่งไม่รองรับ');
+      await this.panel(ch,t);await i.editReply('บันทึกสำเร็จ');
+    });
+  }
+}

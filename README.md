@@ -1,0 +1,148 @@
+# NutGuard V1.0 — FiveM Shop Edition
+
+บอท Discord สำหรับร้านขายเงิน M ที่ใช้ Ticket Tool เปิดและปิด Ticket อยู่แล้ว
+NutGuard ไม่สร้างห้อง Ticket ไม่สร้างโครงสร้างร้าน ไม่ขายเงินหรือเชื่อมระบบเกมเอง
+รองรับ Discord guild เดียวต่อ instance และ Node.js 22.13+ (แนะนำ Node.js 24 LTS)
+
+## 1. สิ่งที่ต้องเตรียม
+- บัญชีเจ้าของเซิร์ฟเวอร์ หรือประสานเจ้าของให้เพิ่มบอทและตั้งสิทธิ์ให้
+- บอท Ticket Tool ที่ตั้งให้สร้าง **private text channel** ใน Category เฉพาะ (ไม่รองรับ private thread ในรุ่นนี้)
+- สร้างห้องข้อความส่วนตัวเอง 3 ห้อง: ตั้งค่าบอท, บัญชี, Security log; ห้อง Welcome เพิ่มตามต้องการ
+- ยศ Manager และ Staff ที่เชื่อถือได้ (ให้ตั้งตรงกับ Support Roles ของ Ticket Tool)
+- รูปชำระเงินที่ตรวจสอบความถูกต้องแล้ว และเรทบาทต่อ M จริง
+- โฮสต์ที่รองรับ Node 22.13+ และ persistent storage สำหรับ DATA_DIR; ต้องรัน background process ต่อเนื่อง
+
+## 2. สร้าง Discord Application
+1. เปิด https://discord.com/developers/applications > New Application > NutGuard
+2. เปิดแท็บ Bot และสร้าง/Reset Token หากจำเป็น เก็บ Token **ใน Secret ของโฮสต์เท่านั้น** ห้ามโพสต์ใน Discord, GitHub, แชต หรือไฟล์ ZIP
+3. เปิด Server Members Intent และ Message Content Intent (ใช้ตรวจ spam, ตรวจสมาชิกใหม่ และอ่านข้อความใน TXT)
+4. ใน Installation เลือก Guild Install และ scopes bot, applications.commands
+5. สิทธิ์แนะนำตามฟีเจอร์: View Channels, Send Messages, Embed Links, Attach Files, Read Message History, View Audit Log, Moderate Members, Manage Messages, Manage Roles, Manage Channels
+   - ไม่ต้องให้ Administrator โดยอัตโนมัติ ตรวจสิทธิ์อย่างจำเป็น
+   - ให้ยศ NutGuard มองเห็น Ticket, ห้องตั้งค่า, ห้องบัญชี, Security และ Welcome อย่างชัดเจน
+   - การถอดยศ/timeout ทำได้เฉพาะเมื่อยศ NutGuard สูงกว่าผู้ต้องสงสัยและมีสิทธิ์ หากไม่ต้องการตอบสนองเชิงระงับนอก raid ให้คง alert
+6. Invite จาก Installation Link เข้าสู่เซิร์ฟเวอร์ที่คุณได้รับอนุญาตให้ดูแล
+7. Discord Settings > Advanced > Developer Mode เปิดไว้เพื่อ Copy Server ID, Channel ID, Category ID, Role ID, User ID ของ Ticket Tool
+
+## 3. ติดตั้งบนเครื่องเพื่อทดสอบก่อน
+แตก ZIP เข้าโฟลเดอร์ NutGuard แล้วเปิด Terminal:
+```bash
+npm ci
+npm run check
+npm test
+```
+คัดลอก .env.example เป็น .env และใส่ค่าในเครื่องของคุณเอง:
+```dotenv
+DISCORD_TOKEN=ใส่โทเคนจริงในเครื่องเท่านั้น
+GUILD_ID=Discord_Server_ID
+SETTINGS_CHANNEL_ID=ID_ห้องตั้งค่าที่เป็นส่วนตัว
+DATA_DIR=./data
+```
+จากนั้น `npm start` (อย่ารันสอง instance ในฐานข้อมูลเดียวกัน)
+หากโฮสต์จัดการ Environment Variables เอง ไม่ต้องสร้าง .env
+
+## 4. โฮสต์ฟรี 24 ชม.
+อัปโหลดเฉพาะ Source Code นี้ (ไม่รวม node_modules, .env, data จริง) ขึ้น GitHub private repository หรือใช้ระบบอัปโหลดโค้ดของ Hosting
+- Build/install command: npm ci --omit=dev
+- Start command: npm start
+- Runtime: Node 24 แนะนำ; ขั้นต่ำ 22.13
+- Secret: DISCORD_TOKEN; Variables: GUILD_ID, SETTINGS_CHANNEL_ID, DATA_DIR
+- ตั้ง DATA_DIR บน volume ถาวรที่ผู้ให้บริการยืนยันว่าคงอยู่ข้าม deploy/restart
+- เปิด automatic restart เมื่อ process หยุด หากโฮสต์รองรับ
+- ไม่ใช้ HTTP keep-alive ปลอมเพื่อเลี่ยงเงื่อนไขโฮสต์ และไม่ต้องมี public web port
+
+FadeHost มีการประกาศแผนโฮสต์บอทฟรีตาม https://fadehost.com/docs/discord-bot-hosting/ แต่ยังไม่ได้ทดลอง Deploy และยังไม่ได้ยืนยันว่าแผนฟรีรองรับ Node รุ่นที่ต้องการ, persistent storage และ RAM เพียงพอทุกกรณี
+หากไม่ตรงเงื่อนไข ให้เลือกโฮสต์ Node 24 ที่มี persistent storage และ background process แทน
+ไม่ต้องเปิดคอมเมื่อโฮสต์ทำงาน แต่ไม่มีบริการฟรีที่รับประกันฟรี/ออนไลน์ตลอดไป
+บอทออกแบบเบา ใช้ SQLite ใน Node โดยไม่มี native npm dependency เพิ่มเติม ไม่ได้ benchmark RAM ภายใต้โหลดจริง
+
+## 5. ตั้งค่าผ่าน Discord โดยไม่แก้โค้ด
+เจ้าของเซิร์ฟเวอร์เข้า SETTINGS_CHANNEL_ID แล้วพิมพ์ /nutguard (เลือก NutGuard ถ้ามีชื่อคำสั่งซ้ำ)
+Control Center:
+- เรท / เซิร์ฟเวอร์: เพิ่มชื่อ FiveM และราคาบาทต่อ M; รหัสเรทจะแสดงในรายการ ใช้รหัสเดิมเพื่อแก้/ลบเรท (สูงสุด 25)
+- ตั้งค่าห้อง: Owner กำหนด ID ห้องต่าง ๆ และห้องข้อความที่จะล็อกดาวน์ (ไม่ล็อกห้องบัญชี, ตั้งค่า, Security หรือ Ticket)
+- Ticket Tool: Owner กำหนด Bot User ID จริงและ Category IDs (คั่นด้วยช่องว่าง)
+- สิทธิ์แอดมิน: Owner กำหนด Role ID Manager / Staff
+- รูปชำระเงิน: /payment-image แนบไฟล์ PNG/JPG/WebP ไม่เกิน 5 MB ในห้องตั้งค่า; บอทตรวจ magic bytes และเก็บรูปไว้ใน DATA_DIR
+- Welcome: ตั้งข้อความ สี HEX และ /welcome-image แนบรูป; ตัวแปร {mention} {server} {members}
+- Security: เลือก rule ที่เปิดใช้งาน; response alert/restrict; เกณฑ์ raid และ threshold
+- Whitelist / ลิงก์: ID บุคคลและบอทที่เชื่อถือ (รวม Ticket Tool ถ้าแอดมินเต็มใจยกเว้นทุกการกระทำ), invite codes ที่อนุญาต, blocked domains
+- ยอดขาย: สรุปวันนี้/เดือนนี้/ปีนี้ตามเวลาไทย นับเฉพาะยอดที่แอดมินยืนยันรับเงินจริง
+- Staff Logs: export 50 เหตุการณ์ล่าสุด; ข้อมูลเต็มเก็บใน SQLite
+- Backup: ส่งออก JSON ของ config และโครงสร้างที่รองรับ พร้อมภาพปัจจุบัน; Owner กู้คืนเฉพาะสิ่งที่หายได้
+- /config-import: Owner นำเข้า config จาก backup JSON ในเซิร์ฟเวอร์เดิม (ตรวจ ID และ schema; ให้อัปโหลดรูปเองอีกครั้งถ้าย้ายเครื่อง)
+- ปลด Lockdown: Owner กดหลังตรวจสอบว่าปลอดภัย
+
+สิทธิ์ Manager ไม่สามารถกำหนดยศหรือห้องบัญชี/ตั้งค่า/Category Ticket ได้เอง ป้องกันการยกระดับสิทธิ์หรือย้ายบัญชี
+ผู้มีสิทธิ์ Manager เปลี่ยนเรทและช่องทางชำระได้ จึงต้องเป็นบุคคลที่ได้รับความไว้วางใจสูง
+การแก้ config จะเก็บ before/after ใน SQLite; อย่าให้บุคคลภายนอกเห็นห้องบัญชีหรือไฟล์ backup
+
+## 6. Workflow ซื้อขาย
+1. ลูกค้ากดเปิด Ticket จาก Ticket Tool
+2. NutGuard ตรวจ private channel ใน Category ที่ตั้งไว้ และข้อความที่มาจาก Bot ID ของ Ticket Tool; หาเจ้าของจาก member permission overwrite ที่อนุญาต ViewChannel
+3. ถ้าหาเจ้าของไม่ได้แน่ชัด บอทไม่เดา Manager/Owner สามารถใช้ /ticket-bind customer:@ลูกค้า ในห้องนั้นหลังตรวจสอบจริง
+4. ลูกค้าเลือกเซิร์ฟเวอร์ กรอก M (ทศนิยมไม่เกิน 3 ตำแหน่ง) ผ่าน Modal; แสดงราคาเป็นสตางค์ ปัดครึ่งขึ้น ไม่มี float error; ได้ใบเสนอราคาในห้อง
+5. Staff กดรับงาน (คนเดียว) บันทึกชื่อ/ID/เวลา; ผู้รับงานหรือ Manager โอนงานได้ผ่าน User Select ไปยัง Staff ที่มีสิทธิ์เข้าห้อง
+6. แอดมินคุยรายละเอียดและพิมพ์ /payment; NutGuard แสดงรูปที่เตรียมไว้และยอดที่ต้องโอน; หลังคำสั่งนี้ล็อกการแก้ใบเสนอราคา
+7. ลูกค้าชำระเงิน; แอดมินต้องตรวจเงินเข้าในบัญชีจริงก่อนกดยืนยันยอด (ไม่มี OCR, ไม่ตรวจสลิปอัตโนมัติ, ไม่เชื่อมธนาคาร)
+8. NutGuard บันทึกยอดลง SQLite และส่ง Log เข้าห้องบัญชีหนึ่งข้อความ พร้อม ID Ticket, ลูกค้า, ผู้รับงาน, ผู้ยืนยันยอด, เวลา, เรท, จำนวน, ยอดรับ
+9. แอดมินส่งเงิน M เองในเกม จากนั้นกดส่งเงินแล้ว / ปิดงาน
+10. NutGuard อ่านประวัติข้อความที่ยังเข้าถึงได้ สร้าง TXT และแก้ข้อความบัญชีเดิมให้ Completed พร้อมแนบ TXT และแสดงสรุปใน Ticket
+11. รอข้อความแจ้งว่า TXT บันทึกสำเร็จ **ก่อน** กดปิดห้องผ่าน Ticket Tool
+
+หากลูกค้าหรือแอดมินใช้ปุ่ม Close ของ Ticket Tool ก่อนขั้นตอน 10 NutGuard ไม่สามารถห้ามบอทอื่นลบห้องได้ แนะนำกำหนดสิทธิ์ปิดห้องของ Ticket Tool ให้เฉพาะทีมที่ผ่านการอบรมและใช้ลำดับนี้
+ข้อความที่ถูกลบก่อนทำ transcript, ข้อความขณะบอทออฟไลน์ที่ถูกลบไปแล้ว, attachment bytes ไม่สามารถกู้ได้ด้วย TXT; บันทึก URL ไฟล์แนบและ embed ที่ API ยังอ่านได้ (URL อาจหมดอายุ)
+ไฟล์ TXT มีชื่อ/ID และข้อความของลูกค้า จัดเก็บในห้องบัญชีส่วนตัว จำกัดผู้เข้าถึง และกำหนดระยะเวลาเก็บตามความจำเป็น ไม่เปิดเผย Token หรือข้อมูลส่วนบุคคลที่ไม่จำเป็นใน Ticket
+ระบบยกเลิกได้เฉพาะก่อนรับเงิน ไม่ทำ refund อัตโนมัติ
+ถ้าบัญชีส่งไม่สำเร็จหลังยืนยันยอด ให้กดซิงก์บัญชี: จะค้นหา Log เดิมก่อนเสมอ ถ้าผลการส่งไม่ชัดเจนและไม่พบ Log ระบบจะหยุดแทนการสร้างซ้ำ ต้องให้ผู้ดูแลตรวจสอบฐานข้อมูลและข้อความบัญชี (อย่ากดยืนยันใหม่แบบสร้าง Ticket ซ้ำ)
+ไฟล์ TXT สูงสุด 7 MB / 100,000 ข้อความ หากเกินจะไม่ปิดงาน ต้องจัดการประวัติก่อน
+
+## 7. Security: ขอบเขตจริง
+| Rule | การทำงาน |
+|---|---|
+| Anti-Raid | rolling window ค่าเริ่ม 10 joins/10 วินาที; ล็อกห้องที่กำหนด, timeout เฉพาะบัญชีอายุน้อยกว่า 7 วัน (10 นาที), แจ้งเหตุ |
+| Anti-Nuke | Audit Log aggregate 4 เหตุใน 15 วินาที |
+| Anti-Spam | 6 ข้อความ/5 วินาที |
+| Anti-Mass Ban / Kick | 3 เหตุ/15 วินาที |
+| Anti-Channel / Role Delete | 2 เหตุ/15 วินาที |
+| Anti-Role Update | role permission changes หรือ member role updates, 2/15 วินาที |
+| Anti-Bot Add | Audit Log ของการเพิ่มบอท; แจ้งตั้งแต่ 1 เหตุ |
+| Anti-Webhook | Audit Log create/update/delete, 2/15 วินาที |
+| Anti-Mention | 5 mentions ในข้อความหรือ everyone/here |
+| Anti-Phishing | heuristic URL และ blocklist; ไม่ใช่ threat-intelligence service |
+| Anti-Invite | Discord invite URL ยกเว้น invite code ที่อนุญาต |
+| Anti-Impersonation | ตรวจชื่อแสดงผลที่ normalize แล้วเทียบ staff ที่อยู่ใน cache; ไม่ได้ยืนยันตัวบุคคล |
+| Auto Lockdown | deny SendMessages สำหรับ @everyone ในห้องข้อความที่เลือกและเก็บสถานะเดิม |
+| Whitelist | Owner และ NutGuard ยกเว้นเสมอ; รายชื่อที่กำหนดยกเว้นเมื่อเปิด rule นี้ |
+| Backup & Restore | snapshot roles/channels/overwrites; สร้างสิ่งที่หายแบบจำกัดสิทธิ์ |
+| Security Logs | บันทึก SQLite และส่งข้อความห้อง Security ถ้าเปิดใช้งาน |
+
+ค่าเริ่มต้น response = alert สำหรับ Security ที่ไม่ใช่ Raid (เฝ้าระวังอัตโนมัติ แต่ไม่ลงโทษอัตโนมัติ)
+ถ้าเลือก restrict: สำหรับความผิดปกติ audit ที่เข้าเกณฑ์ บอทพยายามถอดเฉพาะยศที่มีสิทธิ์อันตรายและ timeout user ที่แก้ไขได้; สำหรับ message abuse บอทอาจลบข้อความและ timeout spam; ไม่แบนอัตโนมัติ
+Lockdown จำกัดการส่งข้อความของ @everyone เท่านั้น: explicit role/member allow และ Administrator อาจยังส่งได้ เจ้าของควรออกแบบ permission และเปิด Discord AutoMod, verification level และ Security Actions/Pause Invites ควบคู่
+Audit log มาหลังเหตุการณ์แล้ว บอทไม่อาจป้องกันทุก action โดยตรง, owner หรือ role ที่สูงกว่าบอท, บอทล่ม หรือการหลบ filter
+Backup ไม่กู้ข้อความ, member assignments, ลำดับยศเต็มรูปแบบ, ห้อง thread/forum, integration, webhook หรือ managed role; ไม่มีการลบสิ่งที่มีอยู่ตอน restore ไม่คืนสิทธิ์อันตรายและห้องใหม่ default private ต้องให้ Owner ตรวจสิทธิ์ ยศ และแก้ ID ที่เกี่ยวข้องด้วยตนเอง
+ถ้าล็อก/ปลดล็อกล้มเหลวหรือมีการแก้ permission แทรก ให้ Owner ตรวจ permission จริง รายการที่ไม่แน่นอนจะค้างให้ตรวจ
+
+## 8. ส่งต่อผู้ดูแล / สำรองฐานข้อมูล
+- ให้ Owner กำหนด Manager/Staff roles ใหม่ ไม่ต้องแก้ Source Code
+- ให้ผู้สืบทอดเข้าถึง Discord Developer Application และโฮสต์อย่างถูกต้องผ่านผู้มีสิทธิ์ ไม่แชร์บัญชีหรือรหัสผ่าน
+- หยุด NutGuard ก่อน backup/migrate เพื่อให้ข้อมูล SQLite flush; คัดลอก DATA_DIR ทั้งโฟลเดอร์ (รวม nutguard.sqlite, -wal/-shm ถ้ามี, payment-image, welcome-image)
+- เก็บ backup แบบเข้ารหัสหรือในพื้นที่ส่วนตัว เพราะมีข้อมูลลูกค้าและยอดขาย; ห้าม push data กลับ GitHub
+- ติดตั้ง source เวอร์ชันตรงกันในโฮสต์ใหม่ ใส่ DATA_DIR และ GUILD_ID เดิม ตั้ง Secret ใหม่ตามจำเป็น แล้วเริ่มหนึ่ง instance เท่านั้น
+- หากต้องการ rotate Token ให้ Reset Token ใน Developer Portal และแก้ Secret ของโฮสต์ ไม่ส่ง Token ให้บุคคลอื่นทางข้อความ
+- Control Center /config-import ใช้คืนค่าตั้งค่าเท่านั้น ไม่ใช่การ restore ประวัติยอดขาย ให้ restore DATA_DIR สำหรับข้อมูลเต็ม
+
+## 9. ทดสอบบน Discord จริง
+ใช้ guild ทดสอบแยกก่อน ไม่ทดลองเรดบนเซิร์ฟเวอร์จริงหรือใช้บอทสร้างบัญชีจำนวนมาก
+ทดสอบด้วยทีมที่ได้รับอนุญาต: สิทธิ์ผู้ใช้, รับงานพร้อมกัน, โอนงาน, อัปโหลดรูป, /payment, กดยืนยันซ้ำ, หยุด/เปิดบอทใหม่, เช็คบัญชี, TXT, ปิด Ticket Tool, เปิด/ปลด Lockdown ในห้องทดสอบ และ Settings audit
+Source Code ผ่านการทดสอบในเครื่อง (ดู TEST-REPORT.md) ยังไม่ได้ login หรือ deploy ไปยัง Discord จริง
+
+## เอกสารอ้างอิง
+- Discord Raid Safety: https://support.discord.com/hc/en-us/articles/10989121220631
+- Gateway Intents: https://docs.discord.com/developers/events/gateway
+- discord.js Events: https://discord.js.org/docs/packages/discord.js/14.29.0/Events%3AEnum
+- Ticket Tool categories: https://ticket-tool.app/docs/concepts/categories
+- Ticket Tool permissions/setup: https://ticket-tool.app/docs/guides/discord-ticket-system-setup
+
+ใช้บอทกับเซิร์ฟเวอร์และการซื้อขายที่ได้รับอนุญาตตามข้อกำหนดของผู้ให้บริการเกม/เซิร์ฟเวอร์เท่านั้น

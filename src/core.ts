@@ -1,0 +1,64 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+export const SECURITY = ['raid','nuke','spam','massBan','massKick','channelDelete','roleDelete','roleUpdate','botAdd','webhook','mention','phishing','invite','impersonation','lockdown','whitelist','backup','logs'] as const;
+export type Rule = typeof SECURITY[number];
+export type Config = {
+  settingsChannel:string; accountingChannel:string; securityChannel:string; welcomeChannel:string;
+  ticketCategories:string[]; ticketBotId:string; staffRoles:string[]; managerRoles:string[];
+  whitelist:string[]; lockdownChannels:string[]; inviteAllow:string[]; blockedDomains:string[];
+  rates:Record<string,{name:string; satang:number}>; welcomeText:string; welcomeColor:number;
+  welcomeImage:string; paymentImage:string; raidCount:number; raidSeconds:number; raidTimeoutMinutes:number;
+  thresholds:Record<string,number>; enabled:Record<Rule,boolean>; response:'alert'|'restrict';
+};
+export const defaults = ():Config => ({
+  settingsChannel:'',accountingChannel:'',securityChannel:'',welcomeChannel:'',ticketCategories:[],ticketBotId:'',
+  staffRoles:[],managerRoles:[],whitelist:[],lockdownChannels:[],inviteAllow:[],blockedDomains:[],rates:{},
+  welcomeText:'ยินดีต้อนรับ {mention} เข้าสู่ {server} สมาชิกคนที่ {members}',welcomeColor:0xeab308,welcomeImage:'',paymentImage:'',
+  raidCount:10,raidSeconds:10,raidTimeoutMinutes:10,thresholds:{spam:6,mention:5,massBan:3,massKick:3,channelDelete:2,roleDelete:2,roleUpdate:2,botAdd:1,webhook:2,nuke:4},
+  enabled:Object.fromEntries(SECURITY.map(x=>[x,true])) as Config['enabled'],response:'alert'
+});
+export type Stage='draft'|'quoted'|'awaiting'|'paid'|'completed'|'cancelled';
+export type Ticket={id:string;customer:string;staff:string;staffName:string;server:string;serverName:string;amountMilli:number;rate:number;total:number;stage:Stage;created:number;claimed:number;paid:number;completed:number;accountChannel:string;accountMessage:string;panelMessage:string;paymentActor:string;logPending:boolean};
+export const blankTicket=(id:string,customer:string):Ticket=>({id,customer,staff:'',staffName:'',server:'',serverName:'',amountMilli:0,rate:0,total:0,stage:'draft',created:Date.now(),claimed:0,paid:0,completed:0,accountChannel:'',accountMessage:'',panelMessage:'',paymentActor:'',logPending:false});
+export function decimal(input:string, digits:number, max:number):number {
+  const s=input.trim(); if(!/^\d{1,12}(\.\d{1,3})?$/.test(s)) throw Error('กรอกตัวเลขบวก ไม่ใช้เครื่องหมายคั่นหลัก');
+  const [a,b='']=s.split('.'); if(b.length>digits) throw Error('ทศนิยมเกิน '+digits+' ตำแหน่ง');
+  const n=BigInt(a)*10n**BigInt(digits)+BigInt(b.padEnd(digits,'0')||'0'); if(n<=0n||n>BigInt(max)) throw Error('จำนวนเกินขอบเขตหรือเป็นศูนย์');
+  return Number(n);
+}
+export function quote(rate:number,amountMilli:number):number {
+  if(!Number.isSafeInteger(rate)||rate<=0||!Number.isSafeInteger(amountMilli)||amountMilli<=0) throw Error('เรทหรือจำนวนไม่ถูกต้อง');
+  const total=(BigInt(rate)*BigInt(amountMilli)+500n)/1000n;
+  if(total<=0n||total>100000000000n) throw Error('ยอดชำระนอกขอบเขต'); return Number(total);
+}
+export const thb=(satang:number)=>new Intl.NumberFormat('th-TH',{style:'currency',currency:'THB'}).format(satang/100);
+export const amount=(m:number)=>(m/1000).toLocaleString('en-US',{maximumFractionDigits:3});
+export const ids=(s:string)=>{const a=s.trim().split(/[\s,]+/).filter(Boolean);if(a.some(x=>!/^\d{17,20}$/.test(x)))throw Error('กรุณาใช้ Discord ID ตัวเลข');return [...new Set(a)];};
+export function canManage(owner:string,user:string,roles:string[],conf:Config){return owner===user||roles.some(x=>conf.managerRoles.includes(x));}
+export function canStaff(owner:string,user:string,roles:string[],conf:Config){return canManage(owner,user,roles,conf)||roles.some(x=>conf.staffRoles.includes(x));}
+export function claim(t:Ticket,id:string,name:string,now=Date.now()){if(['paid','completed','cancelled'].includes(t.stage))throw Error('สถานะนี้รับงานไม่ได้');if(t.staff&&t.staff!==id)throw Error('มีผู้รับงานแล้ว');if(!t.staff){t.staff=id;t.staffName=name;t.claimed=now;}}
+export function transfer(t:Ticket,id:string,name:string){if(!t.staff||['completed','cancelled'].includes(t.stage))throw Error('ไม่สามารถโอนงาน');t.staff=id;t.staffName=name;}
+export function applyQuote(t:Ticket,key:string,rate:{name:string;satang:number},m:number){if(!['draft','quoted'].includes(t.stage))throw Error('รายการล็อกเรทแล้ว');t.server=key;t.serverName=rate.name;t.amountMilli=m;t.rate=rate.satang;t.total=quote(rate.satang,m);t.stage='quoted';}
+export function markPaid(t:Ticket,actor:string,acc:string,now=Date.now()){if(t.stage==='paid'||t.stage==='completed')return false;if(t.stage!=='awaiting'||!t.staff||!t.total||!acc)throw Error('รายการยังไม่พร้อมยืนยันยอด');t.stage='paid';t.paid=now;t.paymentActor=actor;t.accountChannel=acc;return true;}
+export class WindowCounter {
+  windows=new Map<string,number[]>();
+  hit(key:string,limit:number,ms:number,now=Date.now()){const list=(this.windows.get(key)||[]).filter(t=>t>now-ms);list.push(now);this.windows.set(key,list);return list.length>=limit;}
+  prune(now=Date.now()){for(const [k,v] of this.windows)if(v.every(t=>t<now-3600000))this.windows.delete(k);}
+}
+export class Store {
+  db:DatabaseSync;
+  constructor(path:string){mkdirSync(dirname(path),{recursive:true});this.db=new DatabaseSync(path);this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS tickets(id TEXT PRIMARY KEY,v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY,event TEXT NOT NULL,actor TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);");}
+  get<T>(k:string,fallback:T):T {const r=this.db.prepare('SELECT v FROM kv WHERE k=?').get(k);return r?JSON.parse(String(r.v)):fallback;}
+  set(k:string,v:unknown){this.db.prepare('INSERT INTO kv VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k,JSON.stringify(v));}
+  config(){const d=defaults(), c=this.get<Partial<Config>>('config',{});return {...d,...c,enabled:{...d.enabled,...c.enabled},thresholds:{...d.thresholds,...c.thresholds}};}
+  ticket(id:string):Ticket|undefined {const r=this.db.prepare('SELECT v FROM tickets WHERE id=?').get(id);return r?JSON.parse(String(r.v)):undefined;}
+  save(t:Ticket){this.db.prepare('INSERT INTO tickets VALUES (?,?) ON CONFLICT(id) DO UPDATE SET v=excluded.v').run(t.id,JSON.stringify(t));}
+  all():Ticket[]{return this.db.prepare('SELECT v FROM tickets').all().map(r=>JSON.parse(String(r.v)));}
+  log(event:string,actor:string,detail:unknown){this.db.prepare('INSERT INTO logs(event,actor,detail,at) VALUES(?,?,?,?)').run(event,actor,JSON.stringify(detail),Date.now());}
+  report(from:number,to:number){return this.all().filter(t=>t.paid>=from&&t.paid<to&&['paid','completed'].includes(t.stage)).reduce((a,t)=>({count:a.count+1,total:a.total+t.total}),{count:0,total:0});}
+}
+export class Serial {
+  tail=new Map<string,Promise<unknown>>();
+  async run<T>(key:string,fn:()=>Promise<T>):Promise<T>{const prev=this.tail.get(key)||Promise.resolve();const p=prev.catch(()=>{}).then(fn);this.tail.set(key,p);try{return await p;}finally{if(this.tail.get(key)===p)this.tail.delete(key);}}
+}

@@ -1,0 +1,23 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Collection, ChannelType, PermissionFlagsBits } from 'discord.js';
+import { Store, blankTicket, claim, applyQuote, markPaid } from '../src/core.ts';
+import { TicketService } from '../src/ticket.ts';
+import { Control } from '../src/control.ts';
+import { Security } from '../src/security.ts';
+const paid=()=>{const t=blankTicket('123456789012345678','234567890123456789');claim(t,'345678901234567890','staff');applyQuote(t,'a',{name:'FiveM',satang:1000},50000);t.stage='awaiting';markPaid(t,'345678901234567890','acc');return t;};
+test('account log idempotency and completion edits same log with TXT',async()=>{
+  const s=new Store(':memory:');const service=new TicketService(s,'.');const t=paid();s.save(t);let sent=0,edited:any;const m={id:'log',edit:async(p:any)=>{edited=p;}};
+  const account={type:ChannelType.GuildText,messages:{fetch:async(arg:any)=>typeof arg==='string'?m:new Collection()},send:async()=>{sent++;return m;}};
+  const g:any={channels:{fetch:async()=>account},client:{user:{id:'bot'}}};
+  await service.account(g,t);await service.account(g,t);assert.equal(sent,1);
+  const chat={author:{tag:'Customer',id:'cust'},createdTimestamp:Date.now(),content:'paid',attachments:new Collection(),embeds:[]};
+  const ch:any={guild:g,messages:{fetch:async()=>new Collection([['1',chat]])},send:async()=>{}};
+  service.panel=async()=>{};await service.complete(ch,t);
+  assert.equal(s.ticket(t.id)!.stage,'completed');assert.equal(sent,1);assert.equal(edited.files[0].name,'ticket-'+t.id+'.txt');assert.match(edited.files[0].attachment.toString(),/Customer.*paid/);s.db.close();
+});
+test('account uncertainty refuses blind duplicate',async()=>{const s=new Store(':memory:');const service=new TicketService(s,'.');const t=paid();t.logPending=true;s.save(t);let sends=0;const g:any={channels:{fetch:async()=>({type:ChannelType.GuildText,messages:{fetch:async()=>new Collection()},send:async()=>{sends++;}})},client:{user:{id:'bot'}}};await assert.rejects(()=>service.account(g,t));assert.equal(sends,0);s.db.close();});
+test('Control Center and ticket panels serialize Discord components',()=>{const s=new Store(':memory:');const c=s.config();c.rates.x={name:'Server A',satang:1000};const control=new Control(s,new Security(s),'.');const p=control.panel(c);assert.equal(p.components.length,4);p.components.forEach(x=>x.toJSON());p.embeds.forEach(e=>e.toJSON());const service=new TicketService(s,'.');const t=blankTicket('1','2');service.components(t,c).forEach(x=>x.toJSON());s.db.close();});
+test('detect only private category and one owner, fail closed for ambiguity',async()=>{const s=new Store(':memory:');const c=s.config();c.ticketCategories=['cat'];c.ticketBotId='tt';c.staffRoles=['staff'];s.set('config',c);const service=new TicketService(s,'.');const user=(id:string)=>({id,user:{bot:false},roles:{cache:new Collection()}});const guild:any={id:'g',ownerId:'owner',members:{fetch:async(id:string)=>user(id)}};const perm=(id:string)=>({id,type:1,allow:{has:()=>true}});const ch:any={type:ChannelType.GuildText,parentId:'cat',guild,permissionOverwrites:{cache:new Collection<string,any>([['g',{deny:{has:()=>true},type:0}],['u',perm('u')]])}};assert.equal(service.candidate(ch,c),true);assert.equal(await service.infer(ch,c),'u');ch.permissionOverwrites.cache.set('v',perm('v'));assert.equal(await service.infer(ch,c),null);ch.parentId='other';assert.equal(service.candidate(ch,c),false);s.db.close();});
+test('lockdown preserves pre-existing permission and restores after lock',async()=>{const s=new Store(':memory:');const c=s.config();c.lockdownChannels=['channel','already'];s.set('config',c);const sec=new Security(s);let deny=false,edits=0;const mk=(always:boolean)=>({type:ChannelType.GuildText,parentId:null,permissionOverwrites:{cache:{get:()=>({allow:{has:()=>false},deny:{has:()=>always||deny}})},edit:async(_id:string,p:any)=>{edits++;deny=p.SendMessages===false;}}});
+  const g:any={id:'g',channels:{fetch:async(id:string)=>mk(id==='already')}};await sec.lock(g);assert.equal(deny,true);assert.equal(edits,1);assert.equal(await sec.unlock(g),0);assert.equal(deny,false);assert.equal(edits,2);s.db.close();});
