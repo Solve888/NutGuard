@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, ContainerBuilder, SectionBuilder, TextDisplayBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, type Guild, type TextChannel, type PrivateThreadChannel, type Interaction } from 'discord.js';
-import { type Store, type Ticket, type Config, parseAmount, displayAmount, thb, claim, transfer, applyQuote, markPaid, blankTicket, canStaff, canManage, Serial } from './core.ts';
+import { type Store, type Ticket, type Config, parseAmount, displayAmount, thb, claim, transfer, applyQuote, adjustQuote, markPaid, blankTicket, canStaff, canManage, Serial } from './core.ts';
 import { join } from 'node:path';
 import { responses } from './responses.ts';
 import { existsSync } from 'node:fs';
@@ -13,7 +13,7 @@ const stamp=(ms:number)=>ms?new Date(ms).toLocaleString('th-TH',{timeZone:'Asia/
 const summary=(t:Ticket)=>new EmbedBuilder().setColor(t.stage==='completed'||t.stage==='paid'?0x22c55e:0xeab308).setTitle('NutGuard • '+statuses[t.stage]).addFields(
   {name:'ลูกค้า',value:'<@'+t.customer+'>',inline:true},{name:'ผู้รับงาน',value:t.staff?'<@'+t.staff+'> · '+t.staffName.slice(0,120):'ยังไม่มี',inline:true},
   {name:'เซิร์ฟเวอร์',value:t.serverName||'-',inline:true},{name:'จำนวน',value:t.amountMilli?displayAmount(t.amountMilli):'-',inline:true},
-  {name:'เรท',value:t.rate?thb(t.rate)+'/M':'-',inline:true},{name:'ยอดสุทธิ',value:t.total?thb(t.total):'-',inline:true}).setFooter({text:'Ticket '+t.id}).setDescription(t.stage==='completed'?'บันทึกบัญชีและ TXT แล้ว · ปิดห้องด้วยบอท Ticket ได้':t.stage==='draft'?'เลือกเซิร์ฟเวอร์ แล้วกรอกจำนวน เช่น 100K หรือ 1.5M':t.stage==='awaiting'?'ชำระเงินตามรูปด้านล่าง':t.stage==='paid'?'รอแอดมินส่งเงิน M':'ใบสรุปรายการซื้อขาย');
+  {name:'เรท',value:t.rate?thb(t.rate)+'/M':'-',inline:true},{name:'ยอดสุทธิ',value:t.total?thb(t.total):'-',inline:true}).setFooter({text:'Ticket '+t.id}).setDescription(t.stage==='completed'?'บันทึกบัญชีและ TXT แล้ว · ปิดห้องด้วยบอท Ticket ได้':t.stage==='draft'?'เลือกเซิร์ฟเวอร์ แล้วกรอกจำนวน เช่น 100K หรือ 1.5M':t.stage==='awaiting'?(t.lastAdjustment?'อัปเดตยอดแล้ว • ตรวจยอดใหม่ในรูปชำระเงินก่อนโอน':'ชำระเงินตามรูปด้านล่าง'):t.stage==='paid'?'รอแอดมินส่งเงิน M':t.lastAdjustment?'ยอดถูกปรับแล้ว • ใช้ /payment เพื่อเปิดยอดชำระใหม่':'ใบสรุปรายการซื้อขาย');
 export class TicketService {
   store:Store; serial=new Serial(); dir:string;
   constructor(store:Store,dir:string){this.store=store;this.dir=dir;}
@@ -46,14 +46,19 @@ export class TicketService {
       const c=this.store.config();if(!this.candidate(ch,c)||!c.ticketBotId)return;
       let t=this.store.ticket(ch.id);if(t){
         if(!t.panelMessage||refresh&&!['completed','cancelled'].includes(t.stage))await this.panel(ch,t);
-        if(refresh&&t.stage==='awaiting'&&!t.paymentMessage){
-          const recent=await ch.messages.fetch({limit:50});
-          const old=recent.find(m=>this.isPaymentCard(ch,t!,m));
-          if(old){
-            const image=this.paymentImageURL(old);
-            if(image){await old.edit({flags:MessageFlags.IsComponentsV2,content:null,embeds:[],components:this.paymentComponents(t,image)});t.paymentMessage=old.id;this.store.save(t);}
+        if(refresh&&t.stage==='awaiting'){
+          const known=t.paymentMessage?await ch.messages.fetch(t.paymentMessage).catch(e=>{if((e as any)?.code===10008)return null;throw e;}):null;
+          if(known){
+            if(known.author.id!==ch.client.user?.id)throw Error('ข้อความชำระเงินไม่ถูกต้อง');
+            await this.refreshPayment(ch,t);
+          }else{
+            const recent=await ch.messages.fetch({limit:50});const old=recent.find(m=>this.isPaymentCard(ch,t!,m));
+            if(old&&this.paymentImageURL(old)){
+              await old.edit({flags:MessageFlags.IsComponentsV2,content:null,embeds:[],components:this.paymentComponents(t,this.paymentImageURL(old)!)});t.paymentMessage=old.id;this.store.save(t);
+            }else await this.payment(ch,t);
           }
         }else if(refresh&&t.paymentMessage&&['paid','completed','cancelled'].includes(t.stage))await this.refreshPayment(ch,t).catch(()=>{});
+        if(refresh&&t.stage==='paid'&&!t.accountMessage)await this.account(ch.guild,t);
         return;
       }
       if(!verified){
@@ -77,13 +82,14 @@ export class TicketService {
     }
     if(!['completed','cancelled'].includes(t.stage)){
       comps.push(row(button('claim','รับงาน',ButtonStyle.Success,!!t.staff),button('transfer','โอนงาน',ButtonStyle.Secondary,!t.staff),button('cancel','ยกเลิกงาน',ButtonStyle.Danger,t.stage==='paid')));
+      if(['quoted','awaiting'].includes(t.stage))comps.push(row(button('adjust','แก้จำนวน / ยอด',ButtonStyle.Secondary)));
       if(t.stage==='paid')comps.push(row(button('complete','ส่งเงิน M แล้ว / ปิดงาน',ButtonStyle.Success),button('sync','ซิงก์บัญชี')));
     }
     return comps;
   }
   async panel(ch:TicketChannel,t:Ticket){
     const payload={embeds:[summary(t)],components:this.components(t,this.store.config()),allowedMentions:safe};
-    if(t.panelMessage){const p=await ch.messages.fetch(t.panelMessage).catch(()=>null);if(p&&p.author.id===ch.client.user?.id){await p.edit(payload);return;}}
+    if(t.panelMessage){const p=await ch.messages.fetch(t.panelMessage).catch(e=>{if((e as any)?.code===10008)return null;throw e;});if(p&&p.author.id===ch.client.user?.id){await p.edit(payload);return;}}
     const recent=await ch.messages.fetch({limit:50});const p=recent.find(m=>m.author.id===ch.client.user?.id&&m.embeds.some(e=>e.footer?.text==='Ticket '+t.id));
     if(p){t.panelMessage=p.id;this.store.save(t);await p.edit(payload);return;}
     const sent=await ch.send({...payload,nonce:'p'+t.id,enforceNonce:true});t.panelMessage=sent.id;this.store.save(t);
@@ -121,11 +127,11 @@ export class TicketService {
   paymentComponents(t:Ticket,image='attachment://payment.png'){
     const paid=t.stage==='paid'||t.stage==='completed';
     const cancelled=t.stage==='cancelled';
-    const status=paid?'✅ แอดมินยืนยันการรับเงินจริงแล้ว':cancelled?'รายการถูกยกเลิก':'เฉพาะแอดมินผู้มีสิทธิ์';
+    const status=paid?'✅ แอดมินยืนยันการรับเงินจริงแล้ว':cancelled?'รายการถูกยกเลิก':t.stage==='quoted'?'ยอดถูกปรับ • รอแอดมินเปิดชำระใหม่':'เฉพาะแอดมินผู้มีสิทธิ์';
     const action=button('confirm-payment',paid?'ชำระเงินสำเร็จแล้ว':cancelled?'ยกเลิกรายการแล้ว':'ชำระเงินสำเร็จ',ButtonStyle.Success,t.stage!=='awaiting');
     // Components V2 section accessory places the button to the right below the image.
     return [new ContainerBuilder().setAccentColor(paid?0x22c55e:cancelled?0xef4444:0xeab308)
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ช่องทางชำระเงิน\nยอด'+(paid||cancelled?'รายการ':'ที่ต้องชำระ')+': **'+thb(t.total)+'**'+(!paid&&!cancelled?'\nโปรดชำระแล้วแจ้งแอดมิน':'')))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ช่องทางชำระเงิน\nยอด'+(paid||cancelled?'รายการ':'ที่ต้องชำระ')+': **'+thb(t.total)+'**'+(t.stage==='awaiting'?'\nโปรดชำระแล้วแจ้งแอดมิน':t.stage==='quoted'?'\nยังไม่เปิดรับยอดนี้':'')))
       .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(image)))
       .addSectionComponents(new SectionBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(status+'\n-# Ticket '+t.id)).setButtonAccessory(action))];
   }
@@ -140,7 +146,7 @@ export class TicketService {
     if(!['quoted','awaiting'].includes(t.stage)||!t.staff||!t.total)throw Error('ต้องคำนวณราคาและรับงานก่อน');const c=this.store.config();
     const file=join(this.dir,'payment-image');if(!c.paymentImage||!existsSync(file))throw Error('กรุณาตั้งรูปชำระเงินในห้องตั้งค่าก่อน');
     // Keep a stable payment card and a single authorization target per ticket.
-    let p=t.paymentMessage?await ch.messages.fetch(t.paymentMessage).catch(()=>null):null;
+    let p=t.paymentMessage?await ch.messages.fetch(t.paymentMessage).catch(e=>{if((e as any)?.code===10008)return null;throw e;}):null;
     if(p&&p.author.id!==ch.client.user?.id)throw Error('ข้อความชำระเงินไม่ถูกต้อง');
     if(!p){const recent=await ch.messages.fetch({limit:50});p=recent.find(m=>this.isPaymentCard(ch,t,m))??null;}
     const next={...t,stage:'awaiting' as const};
@@ -185,7 +191,16 @@ export class TicketService {
       if(!assigned)throw Error('เฉพาะแอดมินผู้รับงานหรือ Manager');
       if(t.stage!=='awaiting'||i.message?.id!==t.paymentMessage)throw Error('รายการนี้ไม่พร้อมยืนยันยอด');
       if(!this.store.hasPaymentPin(m.id))throw Error('ยังไม่ได้ตั้งรหัสยืนยันส่วนตัว ให้ Owner ตั้งในแผงควบคุม');
-      await i.showModal(new ModalBuilder().setCustomId('t:payment-pin:'+t.paymentMessage).setTitle('ยืนยันการรับเงินจริง').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสยืนยันส่วนตัว (3–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(3).setMaxLength(12).setRequired(true))));return;
+      await i.showModal(new ModalBuilder().setCustomId('t:payment-pin:'+t.paymentMessage+':'+(t.revision||0)).setTitle('ยืนยันการรับเงินจริง').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสยืนยันส่วนตัว (3–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(3).setMaxLength(12).setRequired(true))));return;
+    }
+    if(action==='adjust'){
+      if(!assigned)throw Error('เฉพาะผู้รับงานหรือ Manager');
+      if(!['quoted','awaiting'].includes(t.stage))throw Error('แก้จำนวนได้เฉพาะรายการที่ยังไม่ยืนยันชำระเงิน');
+      const modal=new ModalBuilder().setCustomId('t:adjust-save:'+(t.revision||0)).setTitle('แก้จำนวนก่อนชำระเงิน').addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('จำนวนใหม่ เช่น 100K, 2M').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(true)),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('reason').setLabel('เหตุผลการแก้ยอด').setStyle(TextInputStyle.Paragraph).setMaxLength(300).setRequired(true)),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('confirm').setLabel('ยังไม่ได้ชำระเงินจริง • พิมพ์ ADJUST').setStyle(TextInputStyle.Short).setMaxLength(10).setRequired(true)));
+      await i.showModal(modal);return;
     }
     if(action==='dismiss-transfer'){await responses.dismiss(i);return;}
     if(action==='transfer'){
@@ -198,12 +213,27 @@ export class TicketService {
       if(action==='amount'){
         if(i.user.id!==t.customer&&!currentAssigned)throw Error('ไม่มีสิทธิ์');const key=i.customId.split(':')[2];const rates=this.store.config().rates;const rate=Object.hasOwn(rates,key)?rates[key]:undefined;if(!rate)throw Error('เรทถูกลบแล้ว');
         applyQuote(t,key,rate,parseAmount(i.fields.getTextInputValue('amount')));this.store.save(t);this.store.log('quote',m.id,{id:t.id,total:t.total});
+      }else if(action==='adjust-save'){
+        if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');
+        if(i.customId.split(':')[2]!==String(t.revision||0))throw Error('ยอดถูกแก้ไขแล้ว กรุณาเปิดปุ่มใหม่');
+        if(i.fields.getTextInputValue('confirm').trim()!=='ADJUST')throw Error('ต้องยืนยันว่าลูกค้ายังไม่ได้ชำระเงินจริง');
+        const waiting=t.stage==='awaiting';
+        const change=adjustQuote(t,parseAmount(i.fields.getTextInputValue('amount')),m.id,i.fields.getTextInputValue('reason'));
+        this.store.saveLogged(t,'order-adjustment',m.id,{id:t.id,...change});
+        // Persist the locked-out old revision first. Stale PIN modals cannot
+        // confirm a newly adjusted amount, even if refreshing Discord fails.
+        await this.panel(ch,t);
+        if(waiting){
+          try{await this.payment(ch,t);}catch(e){await this.refreshPayment(ch,t).catch(()=>{});throw e;}
+          await this.panel(ch,t);
+        }
+        await responses.silent(i);return;
       }else if(action==='claim'){if(!currentStaff)throw Error('เฉพาะแอดมิน');claim(t,m.id,m.displayName);this.store.save(t);this.store.log('claim',m.id,t.id);}
       else if(action==='transferTo'){if(!currentAssigned)throw Error('ไม่มีสิทธิ์โอน');const dest=await ch.guild.members.fetch(i.values[0]);if(dest.user.bot||!canStaff(ch.guild.ownerId,dest.id,[...dest.roles.cache.keys()],this.store.config())||!ch.permissionsFor(dest)?.has(PermissionFlagsBits.ViewChannel)||(ch.type===ChannelType.PrivateThread&&!await ch.members.fetch(dest.id).catch(()=>null)))throw Error('ปลายทางไม่ใช่แอดมินที่เข้าห้องได้');const old=t.staff;transfer(t,dest.id,dest.displayName);this.store.save(t);this.store.log('transfer',m.id,{id:t.id,old,next:dest.id});}
       else if(action==='payment'){if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');await this.payment(ch,t);}
       else if(action==='payment-pin'){
         if(!currentAssigned)throw Error('เฉพาะผู้รับงานหรือ Manager');
-        if(t.stage!=='awaiting'||!t.paymentMessage||i.customId.split(':')[2]!==t.paymentMessage||i.message?.id!==t.paymentMessage)throw Error('รายการนี้ไม่พร้อมยืนยันยอด');
+        if(t.stage!=='awaiting'||!t.paymentMessage||i.customId.split(':')[2]!==t.paymentMessage||i.customId.split(':')[3]!==String(t.revision||0)||i.message?.id!==t.paymentMessage)throw Error('รายการนี้ไม่พร้อมยืนยันยอด');
         this.store.verifyPaymentPin(m.id,i.fields.getTextInputValue('pin'));
         if(markPaid(t,m.id,live.accountingChannel)){this.store.save(t);this.store.log('payment',m.id,{ticket:t.id,total:t.total});}
         await this.panel(ch,t);

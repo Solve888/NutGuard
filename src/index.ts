@@ -4,6 +4,7 @@ import { TicketService, isTicketChannel } from './ticket.ts';
 import { Security } from './security.ts';
 import { Control } from './control.ts';
 import { responses } from './responses.ts';
+import { Operations } from './operations.ts';
 import { join } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 const token=process.env.DISCORD_TOKEN, guildId=process.env.GUILD_ID,dir=process.env.DATA_DIR||'./data';
@@ -12,7 +13,7 @@ mkdirSync(dir,{recursive:true,mode:0o700});
 const store=new Store(join(dir,'nutguard.sqlite'));
 const settings=process.env.SETTINGS_CHANNEL_ID;if(!store.config().settingsChannel&&settings){const c=store.config();c.settingsChannel=settings;store.set('config',c);}
 const bound=store.get('guildId',guildId);if(bound!==guildId)throw Error('ฐานข้อมูลนี้เป็นของ Discord Server อื่น');store.set('guildId',guildId);
-const security=new Security(store), tickets=new TicketService(store,dir),control=new Control(store,security,dir);
+const security=new Security(store), tickets=new TicketService(store,dir),ops=new Operations(store,dir),control=new Control(store,security,dir,ops,tickets);
 const client=new Client({makeCache:Options.cacheWithLimits({...Options.DefaultMakeCacheSettings,MessageManager:25,PresenceManager:0,ReactionManager:0}),intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildMembers,GatewayIntentBits.GuildModeration,GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent],allowedMentions:{parse:[]}});
 const isGuild=(g?:string|null)=>g===guildId;
 const error=(label:string,e:unknown)=>{const s=String(e).replaceAll(token,'[redacted]');console.error(label,s);try{store.log('error','system',{label,error:s.slice(0,1000)});}catch{}};
@@ -28,15 +29,19 @@ const commands=[
 client.once(Events.ClientReady,()=>handle('ready',async()=>{
   const g=await client.guilds.fetch(guildId);await g.commands.set(commands);console.log('NutGuard online:',client.user?.tag);
   if(store.config().settingsChannel&&store.get('controlMessage',''))await control.render(g,store.config(),'home').catch(e=>error('control-recover',e));
-  const available=await g.channels.fetch();for(const ch of available.values()){
-    if(isTicketChannel(ch)&&tickets.candidate(ch,store.config())){await tickets.detect(ch,false,true).catch(e=>error('ticket-recover',e));}
-  }
-  const active=await g.channels.fetchActiveThreads();
-  for(const ch of active.threads.values())if(isTicketChannel(ch)&&tickets.candidate(ch,store.config()))await tickets.detect(ch,false,true).catch(e=>error('thread-recover',e));
+  await ops.recover(g,tickets,true).catch(e=>error('ticket-recover',e));
+  await ops.tick(g,tickets).catch(e=>error('maintenance',e));
 }));
 client.on(Events.ThreadCreate,ch=>{if(isTicketChannel(ch)&&isGuild(ch.guildId))handle('ticket-thread-create',async()=>{await new Promise(r=>setTimeout(r,1500));await tickets.detect(ch);});});
 client.on(Events.ChannelCreate,ch=>{if(ch.type===ChannelType.GuildText&&isGuild(ch.guildId))handle('ticket-create',async()=>{await new Promise(r=>setTimeout(r,1500));await tickets.detect(ch);});});
-client.on(Events.ChannelDelete,ch=>{if('guildId' in ch&&isGuild(ch.guildId)){const t=store.ticket(ch.id);if(t&&t.stage!=='completed'&&t.stage!=='cancelled')handle('premature-close',()=>security.log(ch.guild,'ticket-closed-early','system','Ticket '+ch.id+' ถูกปิดก่อนบันทึก TXT; ไม่สามารถรับประกันการกู้ข้อความ'));}});
+function ticketDeleted(ch:{id:string;guildId:string;guild:any}){
+  if(!isGuild(ch.guildId))return;
+  const t=store.ticket(ch.id);if(!t||t.closedAt)return;
+  t.closedAt=Date.now();store.save(t);
+  if(t.stage!=='completed'&&t.stage!=='cancelled')handle('premature-close',()=>security.log(ch.guild,'ticket-closed-early','system','Ticket '+ch.id+' ถูกปิดก่อนบันทึก TXT; ไม่สามารถรับประกันการกู้ข้อความ'));
+}
+client.on(Events.ChannelDelete,ch=>{if('guildId' in ch)ticketDeleted(ch);});
+client.on(Events.ThreadDelete,ch=>ticketDeleted(ch));
 client.on(Events.MessageCreate,m=>{if(!m.inGuild()||!isGuild(m.guildId))return;handle('message',async()=>{const c=store.config();if(m.author.bot&&m.author.id===c.ticketBotId&&isTicketChannel(m.channel))await tickets.detect(m.channel,true);else await security.message(m);});});
 client.on(Events.GuildAuditLogEntryCreate,(e,g)=>{if(isGuild(g.id))handle('audit',()=>security.audit(e,g));});
 client.on(Events.GuildMemberUpdate,(_old,m)=>{if(isGuild(m.guild.id))handle('impersonation',()=>security.impersonation(m));});
@@ -69,6 +74,6 @@ client.on(Events.InteractionCreate,i=>{if(!isGuild(i.guildId)||!i.inGuild())retu
   }
 });});
 client.on(Events.Error,e=>error('discord',e));
-setInterval(()=>{security.counter.prune();for(const [k,v] of security.cooldown)if(v<Date.now()-3600000)security.cooldown.delete(k);},60000).unref();
+setInterval(()=>{security.counter.prune();for(const [k,v] of security.cooldown)if(v<Date.now()-3600000)security.cooldown.delete(k);const g=client.guilds.cache.get(guildId);if(client.isReady()&&g)handle('maintenance',()=>ops.tick(g,tickets));},60000).unref();
 for(const sig of ['SIGTERM','SIGINT'] as const)process.once(sig,()=>{client.destroy();store.db.close();process.exit(0);});
 await client.login(token);

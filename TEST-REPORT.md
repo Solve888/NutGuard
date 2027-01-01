@@ -41,3 +41,6 @@ Node.js 24: `npm run check` and `npm test` passed locally (16 tests, final regre
 PIN range update: tested 3–12 numeric digits, leading zeroes, invalid lengths and nonnumeric values; end-to-end confirmation uses a 3-digit PIN with the same existing payment authorization and lockout logic.
 
 Clean Response System: regression coverage for public-update acknowledgement, 3/10-second expiry, per-user notice replacement, private transfer picker expiration and dismissal, retained exports, and silent quote/claim/transfer flow. Final local check and test run: 22/22.
+
+## v1.2 — selected 17 systems
+Local Node.js 24.24.0, TypeScript check + regression tests. New coverage: legacy config migration; order correction snapshot and invalidation of old confirmation; Thailand periods, staff-at-payment snapshot, formula-safe CSV; daily idempotency and uncertain sends; verified real SQLite backup/rotation; unclaimed alert and closed ticket filtering; grouped Security logs and distinct admin audit threshold; explicit manual lock with exclusions; permission and database checks; protected error view; missing account recovery; Owner-only critical settings; serialization of every new Control Center page. Live Discord/FadeHost remains to be verified after Redeploy.

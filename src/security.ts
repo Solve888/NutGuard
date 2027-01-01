@@ -1,17 +1,37 @@
 import { AuditLogEvent, ChannelType, EmbedBuilder, PermissionFlagsBits, type Guild, type GuildMember, type GuildAuditLogsEntry, type Message, type GuildTextBasedChannel } from 'discord.js';
 import { type Store, type Config, type Rule, WindowCounter, Serial, canStaff } from './core.ts';
+import { createHash } from 'node:crypto';
 const safe={parse:[] as never[]};
 const dangerous=PermissionFlagsBits.Administrator|PermissionFlagsBits.ManageGuild|PermissionFlagsBits.ManageRoles|PermissionFlagsBits.ManageChannels|PermissionFlagsBits.ManageWebhooks|PermissionFlagsBits.BanMembers|PermissionFlagsBits.KickMembers|PermissionFlagsBits.ModerateMembers;
 type Lock={id:string;allow:boolean;deny:boolean;existed:boolean;applied:boolean};
+type IncidentGroup={message:string;count:number;rules:Record<string,number>;details:string[];first:number;last:number};
 type Backup={at:number;roles:{id:string;name:string;color:number;hoist:boolean;mentionable:boolean;permissions:string}[];channels:{id:string;name:string;type:number;parent:string|null;position:number;overwrites:{id:string;type:number;allow:string;deny:string}[]}[]};
 export class Security {
-  store:Store; counter=new WindowCounter(); serial=new Serial(); recent:GuildMember[]=[]; cooldown=new Map<string,number>();
+  store:Store; counter=new WindowCounter(); serial=new Serial(); recent:GuildMember[]=[]; cooldown=new Map<string,number>();incidentGroups=new Map<string,IncidentGroup>();auditSeen=new Map<string,number>();
   constructor(store:Store){this.store=store;}
   trusted(g:Guild,id:string,c:Config){return id===g.ownerId||id===g.client.user?.id||(c.enabled.whitelist&&c.whitelist.includes(id));}
   async log(g:Guild,rule:string,actor:string,detail:string){
     this.store.log(rule,actor,detail);const c=this.store.config();if(!c.enabled.logs||!c.securityChannel)return;
     const ch=await g.channels.fetch(c.securityChannel).catch(()=>null);if(ch?.type!==ChannelType.GuildText)return;
-    await ch.send({embeds:[new EmbedBuilder().setColor(0xe67e22).setTitle('NutGuard Security • '+rule).setDescription(detail.slice(0,3500)).addFields({name:'Actor / ID',value:actor||'unknown'}).setTimestamp()],allowedMentions:safe}).catch(e=>console.error('Security log failed',String(e)));
+    if(ch.permissionsFor(g.roles.everyone)?.has(PermissionFlagsBits.ViewChannel)!==false)return;
+    if(!c.advanced.groupIncidents){
+      await ch.send({embeds:[new EmbedBuilder().setColor(0xe67e22).setTitle('NutGuard Security • '+rule).setDescription(detail.slice(0,3500)).addFields({name:'Actor / ID',value:actor||'unknown'}).setTimestamp()],allowedMentions:safe}).catch(e=>console.error('Security log failed',String(e)));
+      return;
+    }
+    // Full events remain in SQLite, while nearby events from the same actor
+    // share one message in the configured security channel.
+    const now=Date.now(),key=[g.id,ch.id,actor,Math.floor(now/60000)].join(':');
+    await this.serial.run('incident:'+key,async()=>{
+      for(const [k,v] of this.incidentGroups)if(now-v.last>120000)this.incidentGroups.delete(k);
+      let group=this.incidentGroups.get(key);
+      if(!group){group={message:'',count:0,rules:{},details:[],first:now,last:now};this.incidentGroups.set(key,group);}
+      group.count++;group.rules[rule]=(group.rules[rule]||0)+1;group.details.push(rule+' · '+detail.slice(0,220));group.details=group.details.slice(-8);group.last=now;
+      const embed=new EmbedBuilder().setColor(0xe67e22).setTitle('NutGuard • Security Incident').setDescription(group.details.join('\n')).addFields({name:'Actor / ID',value:actor||'unknown',inline:true},{name:'เหตุการณ์',value:String(group.count),inline:true},{name:'ประเภท',value:Object.entries(group.rules).map(([r,n])=>r+' ×'+n).join(' · ').slice(0,1000)}).setTimestamp(group.last).setFooter({text:'รวมเหตุการณ์ในช่วง 1 นาที • ข้อมูลเต็มในฐานข้อมูล'});
+      try{
+        if(group.message){const msg=await ch.messages.fetch(group.message);if(msg.author.id===g.client.user?.id)await msg.edit({embeds:[embed],allowedMentions:safe});}
+        else{const msg=await ch.send({embeds:[embed],allowedMentions:safe,nonce:'i'+createHash('sha256').update(key).digest('hex').slice(0,22),enforceNonce:true});group.message=msg.id;}
+      }catch(e){console.error('Security incident display failed',String(e));}
+    });
   }
   async incident(g:Guild,rule:Rule,id:string,detail:string,restrict=false){
     const key=rule+':'+id;const now=Date.now();if((this.cooldown.get(key)||0)>now-15000)return;this.cooldown.set(key,now);
@@ -24,17 +44,17 @@ export class Security {
     if(roles.size)await m.roles.remove([...roles.keys()],'NutGuard security incident').catch(e=>this.log(g,'restriction-failed',id,String(e)));
     if(m.moderatable&&!m.user.bot)await m.timeout(10*60000,'NutGuard security incident').catch(e=>this.log(g,'restriction-failed',id,String(e)));
   }
-  async lock(g:Guild){
+  async lock(g:Guild,manual=false){
     return this.serial.run('lock',async()=>{
-      const c=this.store.config();if(!c.enabled.lockdown)return;let locks=this.store.get<Lock[]>('locks',[]);
+      const c=this.store.config();if(!manual&&!c.enabled.lockdown)return 0;let applied=0;let locks=this.store.get<Lock[]>('locks',[]);
       for(const id of c.lockdownChannels){
         if([c.accountingChannel,c.settingsChannel,c.securityChannel].includes(id)||locks.some(l=>l.id===id&&l.applied))continue;
         const ch=await g.channels.fetch(id).catch(()=>null);if(ch?.type!==ChannelType.GuildText||c.ticketCategories.includes(ch.parentId||''))continue;
         const old=ch.permissionOverwrites.cache.get(g.id);if(old?.deny.has(PermissionFlagsBits.SendMessages))continue;const snap:Lock={id,allow:old?.allow.has(PermissionFlagsBits.SendMessages)||false,deny:old?.deny.has(PermissionFlagsBits.SendMessages)||false,existed:!!old,applied:false};
         locks=locks.filter(l=>l.id!==id);locks.push(snap);this.store.set('locks',locks);
-        try{await ch.permissionOverwrites.edit(g.id,{SendMessages:false},{reason:'NutGuard anti-raid'});snap.applied=true;this.store.set('locks',locks);}
+        try{await ch.permissionOverwrites.edit(g.id,{SendMessages:false},{reason:manual?'NutGuard owner-approved emergency lockdown':'NutGuard anti-raid'});snap.applied=true;applied++;this.store.set('locks',locks);}
         catch(e){await this.log(g,'lock-failed','system',id+' '+String(e));}
-      }
+      }return applied;
     });
   }
   async unlock(g:Guild){
@@ -61,11 +81,29 @@ export class Security {
     const match=m.guild.members.cache.find(x=>x.id!==m.id&&canStaff(m.guild.ownerId,x.id,[...x.roles.cache.keys()],c)&&norm(x.displayName)===name);
     if(match)await this.incident(m.guild,'impersonation',m.id,'ชื่อแสดงผลคล้ายแอดมิน '+match.id+' (ตรวจสอบด้วยตนเอง)');
   }
+  async adminAbuse(e:GuildAuditLogsEntry,g:Guild,c:Config,actor:string){
+    if(!c.advanced.adminAbuse||this.trusted(g,actor,c))return;
+    const suspicious=[AuditLogEvent.MemberBanAdd,AuditLogEvent.MemberKick,AuditLogEvent.MemberPrune,AuditLogEvent.ChannelDelete,AuditLogEvent.RoleDelete,AuditLogEvent.RoleUpdate,AuditLogEvent.MemberRoleUpdate,AuditLogEvent.BotAdd,AuditLogEvent.WebhookCreate,AuditLogEvent.WebhookDelete,AuditLogEvent.ChannelOverwriteCreate,AuditLogEvent.ChannelOverwriteUpdate,AuditLogEvent.ChannelOverwriteDelete,AuditLogEvent.GuildUpdate];
+    if(!suspicious.includes(e.action))return;
+    const now=Date.now();
+    for(const [id,at] of this.auditSeen)if(at<now-120000)this.auditSeen.delete(id);
+    if(e.id&&this.auditSeen.has(e.id))return;
+    if(e.id)this.auditSeen.set(e.id,now);
+    const member=await g.members.fetch(actor).catch(()=>null);
+    if(!member||member.user.bot)return;
+    if(!canStaff(g.ownerId,member.id,[...member.roles.cache.keys()],c)&&(member.permissions.bitfield&dangerous)===0n)return;
+    if(this.counter.hit('admin-abuse:'+actor,c.advanced.adminActions,60000,now)){
+      const key='admin-abuse:'+actor;if((this.cooldown.get(key)||0)>now-60000)return;
+      this.cooldown.set(key,now);
+      await this.log(g,'admin-abuse',actor,'พบการแก้ไขสิทธิ์หรือโครงสร้างหลายครั้งใน 60 วินาที • ตรวจสอบ Audit Log (แจ้งเตือนเท่านั้น) • action '+e.action+' target '+(e.targetId||'-'));
+    }
+  }
   async audit(e:GuildAuditLogsEntry,g:Guild){
     const c=this.store.config(),actor=e.executorId;if(!actor||this.trusted(g,actor,c))return;
     const target=e.targetId||'';if(actor===c.ticketBotId&&(e.action===AuditLogEvent.ChannelCreate||e.action===AuditLogEvent.ChannelDelete)){
       const ch=g.channels.cache.get(target);if(this.store.ticket(target)||(ch&&'parentId' in ch&&c.ticketCategories.includes(ch.parentId||'')))return;
     }
+    await this.adminAbuse(e,g,c,actor).catch(()=>{});
     const map:Partial<Record<AuditLogEvent,Rule>>={
       [AuditLogEvent.MemberBanAdd]:'massBan',[AuditLogEvent.MemberKick]:'massKick',[AuditLogEvent.ChannelDelete]:'channelDelete',
       [AuditLogEvent.RoleDelete]:'roleDelete',[AuditLogEvent.RoleUpdate]:'roleUpdate',[AuditLogEvent.MemberRoleUpdate]:'roleUpdate',
