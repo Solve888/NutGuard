@@ -15,7 +15,7 @@ export class Security {
     const ch=await g.channels.fetch(c.securityChannel).catch(()=>null);if(ch?.type!==ChannelType.GuildText)return;
     if(ch.permissionsFor(g.roles.everyone)?.has(PermissionFlagsBits.ViewChannel)!==false)return;
     if(!c.advanced.groupIncidents){
-      await ch.send({embeds:[new EmbedBuilder().setColor(0xe67e22).setTitle('NutGuard Security • '+rule).setDescription(detail.slice(0,3500)).addFields({name:'Actor / ID',value:actor||'unknown'}).setTimestamp()],allowedMentions:safe}).catch(e=>console.error('Security log failed',String(e)));
+      await ch.send({embeds:[new EmbedBuilder().setColor(0xe67e22).setTitle('Srisrawat Bot Security • '+rule).setDescription(detail.slice(0,3500)).addFields({name:'Actor / ID',value:actor||'unknown'}).setTimestamp()],allowedMentions:safe}).catch(e=>console.error('Security log failed',String(e)));
       return;
     }
     // Full events remain in SQLite, while nearby events from the same actor
@@ -26,7 +26,7 @@ export class Security {
       let group=this.incidentGroups.get(key);
       if(!group){group={message:'',count:0,rules:{},details:[],first:now,last:now};this.incidentGroups.set(key,group);}
       group.count++;group.rules[rule]=(group.rules[rule]||0)+1;group.details.push(rule+' · '+detail.slice(0,220));group.details=group.details.slice(-8);group.last=now;
-      const embed=new EmbedBuilder().setColor(0xe67e22).setTitle('NutGuard • Security Incident').setDescription(group.details.join('\n')).addFields({name:'Actor / ID',value:actor||'unknown',inline:true},{name:'เหตุการณ์',value:String(group.count),inline:true},{name:'ประเภท',value:Object.entries(group.rules).map(([r,n])=>r+' ×'+n).join(' · ').slice(0,1000)}).setTimestamp(group.last).setFooter({text:'รวมเหตุการณ์ในช่วง 1 นาที • ข้อมูลเต็มในฐานข้อมูล'});
+      const embed=new EmbedBuilder().setColor(0xe67e22).setTitle('Srisrawat Bot • Security Incident').setDescription(group.details.join('\n')).addFields({name:'Actor / ID',value:actor||'unknown',inline:true},{name:'เหตุการณ์',value:String(group.count),inline:true},{name:'ประเภท',value:Object.entries(group.rules).map(([r,n])=>r+' ×'+n).join(' · ').slice(0,1000)}).setTimestamp(group.last).setFooter({text:'รวมเหตุการณ์ในช่วง 1 นาที • ข้อมูลเต็มในฐานข้อมูล'});
       try{
         if(group.message){const msg=await ch.messages.fetch(group.message);if(msg.author.id===g.client.user?.id)await msg.edit({embeds:[embed],allowedMentions:safe});}
         else{const msg=await ch.send({embeds:[embed],allowedMentions:safe,nonce:'i'+createHash('sha256').update(key).digest('hex').slice(0,22),enforceNonce:true});group.message=msg.id;}
@@ -41,8 +41,8 @@ export class Security {
     if(!m.manageable){await this.log(g,'restriction-failed',id,'บอทไม่สามารถจัดการยศของผู้ใช้นี้');return;}
     // Remove only roles carrying dangerous permissions, never ordinary roles.
     const roles=m.roles.cache.filter(r=>r.editable&&!r.managed&&r.id!==g.id&&(r.permissions.bitfield&dangerous)!==0n);
-    if(roles.size)await m.roles.remove([...roles.keys()],'NutGuard security incident').catch(e=>this.log(g,'restriction-failed',id,String(e)));
-    if(m.moderatable&&!m.user.bot)await m.timeout(10*60000,'NutGuard security incident').catch(e=>this.log(g,'restriction-failed',id,String(e)));
+    if(roles.size)await m.roles.remove([...roles.keys()],'Srisrawat Bot security incident').catch(e=>this.log(g,'restriction-failed',id,String(e)));
+    if(m.moderatable&&!m.user.bot)await m.timeout(10*60000,'Srisrawat Bot security incident').catch(e=>this.log(g,'restriction-failed',id,String(e)));
   }
   async lock(g:Guild,manual=false){
     return this.serial.run('lock',async()=>{
@@ -52,7 +52,7 @@ export class Security {
         const ch=await g.channels.fetch(id).catch(()=>null);if(ch?.type!==ChannelType.GuildText||c.ticketCategories.includes(ch.parentId||''))continue;
         const old=ch.permissionOverwrites.cache.get(g.id);if(old?.deny.has(PermissionFlagsBits.SendMessages))continue;const snap:Lock={id,allow:old?.allow.has(PermissionFlagsBits.SendMessages)||false,deny:old?.deny.has(PermissionFlagsBits.SendMessages)||false,existed:!!old,applied:false};
         locks=locks.filter(l=>l.id!==id);locks.push(snap);this.store.set('locks',locks);
-        try{await ch.permissionOverwrites.edit(g.id,{SendMessages:false},{reason:manual?'NutGuard owner-approved emergency lockdown':'NutGuard anti-raid'});snap.applied=true;applied++;this.store.set('locks',locks);}
+        try{await ch.permissionOverwrites.edit(g.id,{SendMessages:false},{reason:manual?'Srisrawat Bot manager-approved emergency lockdown':'Srisrawat Bot anti-raid'});snap.applied=true;applied++;this.store.set('locks',locks);}
         catch(e){await this.log(g,'lock-failed','system',id+' '+String(e));}
       }return applied;
     });
@@ -61,7 +61,7 @@ export class Security {
     return this.serial.run('lock',async()=>{const locks=this.store.get<Lock[]>('locks',[]);const remaining:Lock[]=[];
       for(const l of locks){if(!l.applied){remaining.push(l);continue;}const ch=await g.channels.fetch(l.id).catch(()=>null);if(ch?.type!==ChannelType.GuildText){remaining.push(l);continue;}
         const cur=ch.permissionOverwrites.cache.get(g.id);if(!cur?.deny.has(PermissionFlagsBits.SendMessages)||cur.allow.has(PermissionFlagsBits.SendMessages)){remaining.push(l);continue;}
-        try{await ch.permissionOverwrites.edit(g.id,{SendMessages:l.allow?true:l.deny?false:null},{reason:'NutGuard unlock'});}catch{remaining.push(l);}
+        try{await ch.permissionOverwrites.edit(g.id,{SendMessages:l.allow?true:l.deny?false:null},{reason:'Srisrawat Bot unlock'});}catch{remaining.push(l);}
       }this.store.set('locks',remaining);return remaining.length;});
   }
   async join(m:GuildMember){const g=m.guild,c=this.store.config();if(m.user.bot||this.trusted(g,m.id,c))return;
@@ -71,7 +71,7 @@ export class Security {
       this.store.set('raidUntil',Date.now()+c.raidSeconds*1000);
       await this.incident(g,'raid','system','พบสมาชิกเข้า '+this.recent.length+' คนภายใน '+c.raidSeconds+' วินาที');
       await this.lock(g);
-      for(const x of this.recent)if(x.moderatable&&Date.now()-x.user.createdTimestamp<7*86400000&&!x.isCommunicationDisabled())await x.timeout(c.raidTimeoutMinutes*60000,'NutGuard: recent account during raid').catch(e=>this.log(g,'raid-timeout-failed',x.id,String(e)));
+      for(const x of this.recent)if(x.moderatable&&Date.now()-x.user.createdTimestamp<7*86400000&&!x.isCommunicationDisabled())await x.timeout(c.raidTimeoutMinutes*60000,'Srisrawat Bot: recent account during raid').catch(e=>this.log(g,'raid-timeout-failed',x.id,String(e)));
     }
   }
   async impersonation(m:GuildMember){
@@ -130,7 +130,7 @@ export class Security {
     }}
     for(const rule of new Set(checks)){await this.incident(m.guild,rule,m.author.id,'ห้อง '+m.channelId+' · message '+m.id,false);}
     if(checks.length&&c.response==='restrict'){
-      if(m.deletable)await m.delete().catch(()=>{});if(m.member?.moderatable&&checks.includes('spam'))await m.member.timeout(60000,'NutGuard spam').catch(()=>{});
+      if(m.deletable)await m.delete().catch(()=>{});if(m.member?.moderatable&&checks.includes('spam'))await m.member.timeout(60000,'Srisrawat Bot spam').catch(()=>{});
     }
   }
   async backup(g:Guild){
@@ -142,7 +142,7 @@ export class Security {
     const b=this.store.get<Backup|null>('backup',null);if(!b)throw Error('ยังไม่มี Backup');const mapping=this.store.get<Record<string,string>>('restoreMap',{});let created=0,skipped=0;
     // Restore missing structure only; never overwrite live resources or re-grant dangerous permissions.
     for(const r of b.roles){if(g.roles.cache.has(r.id)||g.roles.cache.has(mapping[r.id]))continue;
-      try{const nr=await g.roles.create({name:r.name,colors:{primaryColor:r.color},hoist:r.hoist,mentionable:r.mentionable,permissions:BigInt(r.permissions)&~dangerous,reason:'NutGuard owner-approved restore'});mapping[r.id]=nr.id;this.store.set('restoreMap',mapping);created++;}catch{skipped++;}
+      try{const nr=await g.roles.create({name:r.name,colors:{primaryColor:r.color},hoist:r.hoist,mentionable:r.mentionable,permissions:BigInt(r.permissions)&~dangerous,reason:'Srisrawat Bot manager-approved restore'});mapping[r.id]=nr.id;this.store.set('restoreMap',mapping);created++;}catch{skipped++;}
     }
     for(const x of [...b.channels].sort((a,b)=>(a.type===ChannelType.GuildCategory?0:1)-(b.type===ChannelType.GuildCategory?0:1)||a.position-b.position)){
       if(g.channels.cache.has(x.id)||g.channels.cache.has(mapping[x.id]))continue;
@@ -152,7 +152,7 @@ export class Security {
         if(o.some(y=>!y.id)){skipped++;continue;}
         // Require a private default for restored channels; owner reviews the original permission map.
         const overwrites=o.filter(y=>y.id!==g.id);overwrites.push({id:g.id,type:0,allow:0n,deny:PermissionFlagsBits.ViewChannel});
-        const ch=await g.channels.create({name:x.name,type:x.type as any,parent,permissionOverwrites:overwrites as any,reason:'NutGuard owner-approved restore'});mapping[x.id]=ch.id;this.store.set('restoreMap',mapping);created++;
+        const ch=await g.channels.create({name:x.name,type:x.type as any,parent,permissionOverwrites:overwrites as any,reason:'Srisrawat Bot manager-approved restore'});mapping[x.id]=ch.id;this.store.set('restoreMap',mapping);created++;
       }catch{skipped++;}
     }return {created,skipped};
   }

@@ -1,3 +1,4 @@
+import { brandedMarker, matchesMarker } from './core.ts';
 import { backup as sqliteBackup, DatabaseSync } from 'node:sqlite';
 import { ChannelType, EmbedBuilder, PermissionFlagsBits, type Guild } from 'discord.js';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
@@ -130,13 +131,13 @@ export class Operations {
     if(state?.day===previous.key&&state.attempted&&now<this.dailyRecheck)return;
     this.dailyRecheck=now+15*60000;
     const ch=await this.privateText(g,c.accountingChannel);if(!ch)throw Error('ห้องบัญชีต้องเป็นห้องข้อความส่วนตัว');
-    const marker='NutGuard daily '+previous.key;
+    const marker=brandedMarker('daily '+previous.key);
     // Reconcile previous attempts by footer, never blindly re-send an uncertain payment report.
     if(state?.day===previous.key&&state.channel!==ch.id)return;
     let before:string|undefined;
     for(let n=0;n<20;n++){
       const batch=await ch.messages.fetch({limit:100,...(before?{before}:{})});
-      const found=batch.find(m=>m.author.id===g.client.user?.id&&m.embeds.some(e=>e.footer?.text===marker));
+      const found=batch.find(m=>m.author.id===g.client.user?.id&&m.embeds.some(e=>matchesMarker(e.footer?.text,'daily '+previous.key)));
       if(found){this.store.set(key,{day:previous.key,channel:ch.id,message:found.id,attempted:state?.attempted||now});return;}
       const oldest=batch.last();if(batch.size<100||!oldest||oldest.createdTimestamp<today.start)break;before=oldest.id;
     }
@@ -186,7 +187,7 @@ export class Operations {
     if(!c.advanced.unclaimedAlert){
       if(old?.message&&old.signature!=='disabled'&&old.channel===c.settingsChannel){
         const ch=await this.privateText(g,old.channel),m=await ch?.messages.fetch(old.message).catch(()=>null);
-        if(m?.author.id===g.client.user?.id){await m.edit({embeds:[new EmbedBuilder().setTitle('NutGuard • Ticket ยังไม่มีผู้รับงาน').setColor(0x64748b).setDescription('ปิดการแจ้งเตือน')],allowedMentions:safe});this.store.set('opsUnclaimed',{...old,signature:'disabled'});}
+        if(m?.author.id===g.client.user?.id){await m.edit({embeds:[new EmbedBuilder().setTitle('Srisrawat Bot • Ticket ยังไม่มีผู้รับงาน').setColor(0x64748b).setDescription('ปิดการแจ้งเตือน')],allowedMentions:safe});this.store.set('opsUnclaimed',{...old,signature:'disabled'});}
       }return;
     }
     // Only alert open, currently visible ticket channels. Never report a deleted/archived ticket.
@@ -195,7 +196,7 @@ export class Operations {
     if(old?.channel===c.settingsChannel&&old.signature===signature)return;
     if(!outstanding.length&&!old)return;
     const ch=await this.privateText(g,c.settingsChannel);if(!ch)throw Error('ห้องตั้งค่าต้องเป็นห้องข้อความส่วนตัว');
-    const embed=new EmbedBuilder().setTitle('NutGuard • Ticket ยังไม่มีผู้รับงาน').setColor(outstanding.length?0xeab308:0x22c55e).setDescription(outstanding.length?outstanding.slice(0,25).map(t=>'<#'+t.id+'> · เปิดเมื่อ <t:'+Math.floor(t.created/1000)+':R>').join('\n'):'ไม่มี Ticket ที่ยังไม่ได้รับงานเกินเกณฑ์').setFooter({text:'งานที่พบ '+outstanding.length+' • เกณฑ์ '+c.advanced.unclaimedMinutes+' นาที'}).setTimestamp(now);
+    const embed=new EmbedBuilder().setTitle('Srisrawat Bot • Ticket ยังไม่มีผู้รับงาน').setColor(outstanding.length?0xeab308:0x22c55e).setDescription(outstanding.length?outstanding.slice(0,25).map(t=>'<#'+t.id+'> · เปิดเมื่อ <t:'+Math.floor(t.created/1000)+':R>').join('\n'):'ไม่มี Ticket ที่ยังไม่ได้รับงานเกินเกณฑ์').setFooter({text:'งานที่พบ '+outstanding.length+' • เกณฑ์ '+c.advanced.unclaimedMinutes+' นาที'}).setTimestamp(now);
     let message=old?.channel===ch.id&&old.message?await ch.messages.fetch(old.message).catch(e=>{if((e as any)?.code===10008)return null;throw e;}):null;
     if(message&&message.author.id!==g.client.user?.id)message=null;
     const prevIds=new Set(old?.channel===ch.id?old.signature.split(','):[]);
@@ -205,7 +206,7 @@ export class Operations {
       const nonce='u'+createHash('sha256').update(ch.id+'|'+signature+'|'+Math.floor(now/60000)).digest('hex').slice(0,22);
       message=await ch.send({embeds:[embed],allowedMentions:safe,nonce,enforceNonce:true});
       this.store.set('opsUnclaimed',{channel:ch.id,message:message.id,signature});
-      if(previous&&previous.id!==message.id&&previous.embeds.some(e=>e.title==='NutGuard • Ticket ยังไม่มีผู้รับงาน'))await previous.delete().catch(()=>{});
+      if(previous&&previous.id!==message.id&&previous.embeds.some(e=>['Srisrawat Bot • Ticket ยังไม่มีผู้รับงาน','NutGuard • Ticket ยังไม่มีผู้รับงาน'].includes(e.title||'')))await previous.delete().catch(()=>{});
     }else if(message){await message.edit({embeds:[embed],allowedMentions:safe});this.store.set('opsUnclaimed',{channel:ch.id,message:message.id,signature});}
     else if(outstanding.length){message=await ch.send({embeds:[embed],allowedMentions:safe});this.store.set('opsUnclaimed',{channel:ch.id,message:message.id,signature});}
   }
@@ -218,7 +219,7 @@ export class Operations {
       for(const ch of [...channels.values(),...(threads?.values()||[])]){
         if(!isTicketChannel(ch)||seen.has(ch.id)||!tickets.candidate(ch,c))continue;seen.add(ch.id);
         const t=this.store.ticket(ch.id);
-        if(!full&&(!t||t.panelMessage&&!(t.stage==='paid'&&!t.accountMessage)&&!(t.stage==='awaiting'&&!t.paymentMessage)))continue;
+        if(!full&&(!t||t.panelMessage&&!t.panelMovePending&&!t.stalePanels?.length&&!(t.stage==='paid'&&!t.accountMessage)&&!(t.stage==='awaiting'&&!t.paymentMessage)))continue;
         checked++;try{await tickets.detect(ch,false,true);}catch{failed++;}
       }
       this.store.set('opsRecovery',{at:Date.now(),checked,failed});return {checked,failed};

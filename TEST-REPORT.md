@@ -44,3 +44,8 @@ Clean Response System: regression coverage for public-update acknowledgement, 3/
 
 ## v1.2 — selected 17 systems
 Local Node.js 24.24.0, TypeScript check + regression tests. New coverage: legacy config migration; order correction snapshot and invalidation of old confirmation; Thailand periods, staff-at-payment snapshot, formula-safe CSV; daily idempotency and uncertain sends; verified real SQLite backup/rotation; unclaimed alert and closed ticket filtering; grouped Security logs and distinct admin audit threshold; explicit manual lock with exclusions; permission and database checks; protected error view; missing account recovery; Owner-only critical settings; serialization of every new Control Center page. Live Discord/FadeHost remains to be verified after Redeploy.
+
+
+## v1.3.0 — Srisrawat Bot
+- Node.js 24, TypeScript and regression suite: Manager-only Control Center, first-time role seed, paid/completed summary movement and uncertain send recovery, payment button removal, compact dashboard and legacy accounting marker compatibility.
+- Real Discord gateway / FadeHost deployment not exercised locally.

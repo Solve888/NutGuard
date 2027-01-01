@@ -10,6 +10,15 @@ import { join } from 'node:path';
 const safe={parse:[] as never[]};
 const btn=(id:string,label:string,style=ButtonStyle.Secondary)=>new ButtonBuilder().setCustomId('c:'+id).setLabel(label).setStyle(style);
 const row=(...buttons:ButtonBuilder[])=>new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+export function compactButtonRows(rows:any[]):any[]{
+  const packed:any[]=[];let pending:ButtonBuilder[]=[];
+  const flush=()=>{while(pending.length)packed.push(row(...pending.splice(0,5)));};
+  for(const r of rows){
+    if(r.components.every((component:any)=>component instanceof ButtonBuilder))pending.push(...r.components);
+    else{flush();packed.push(r);}
+  }
+  flush();return packed;
+}
 const field=(id:string,label:string,value='',long=false,required=false)=>new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId(id).setLabel(label.slice(0,45)).setStyle(long?TextInputStyle.Paragraph:TextInputStyle.Short).setRequired(required).setMaxLength(long?1500:200).setValue(value.slice(0,long?1500:200)));
 const modal=(id:string,title:string,fields:ActionRowBuilder<TextInputBuilder>[])=>new ModalBuilder().setCustomId('c:save:'+id).setTitle(title).addComponents(fields);
 const idOrEmpty=(s:string)=>{const a=ids(s);if(a.length>1)throw Error('ใส่ ID เดียว');return a[0]||'';};
@@ -39,7 +48,7 @@ export class Control {
   panel(c:Config,page='home'){
     if(!Object.hasOwn(titles,page))page='home';
     const security=SECURITY.filter(k=>c.enabled[k]).length;
-    const embed=new EmbedBuilder().setColor(page==='security'||groups[page]?0x4285f4:page==='admin'||page==='pin'?0x9467e8:0xeab308).setTitle('NutGuard  /  '+titles[page]).setFooter({text:'NutGuard v'+VERSION+' • '+titles[page]});
+    const embed=new EmbedBuilder().setColor(page==='security'||groups[page]?0x4285f4:page==='admin'||page==='pin'?0x9467e8:0xeab308).setTitle('Srisrawat Bot  /  '+titles[page]).setFooter({text:'Srisrawat Bot v'+VERSION+' • '+titles[page]});
     const components:any[]=[];
     const nav=(id:string,label:string,style=ButtonStyle.Secondary)=>btn('nav:'+id,label,style);
     const f=(name:string,value:string,inline=true)=>embed.addFields({name,value,inline});
@@ -56,7 +65,7 @@ export class Control {
       embed.setDescription(formatRates(c));components.push(row(btn('rateAdd','เพิ่ม / แก้เรท',ButtonStyle.Success),btn('rateRemove','ลบเรท',ButtonStyle.Danger)),back('shop'));
     }else if(page==='sales'){
       f('ห้องบัญชี',c.accountingChannel?'<#'+c.accountingChannel+'>':'ยังไม่ตั้ง');
-      components.push(row(nav('report','สรุปยอดขาย',ButtonStyle.Primary),btn('stafflogs','ประวัติการทำงาน'),btn('channels','ตั้งค่าห้อง')),row(nav('serverSales','แยกเซิร์ฟเวอร์'),nav('staffSales','แยกแอดมิน'),nav('history','ค้นหารายการ')),row(nav('automation','สรุปรายวัน')),back());
+      components.push(row(nav('report','สรุปยอดขาย',ButtonStyle.Primary),btn('stafflogs','ประวัติการทำงาน'),btn('channels','ตั้งค่าห้อง')),row(nav('history','ค้นหารายการ')),back());
     }else if(page==='report'){
       const now=Date.now(),bangkok=new Date(now+7*3600000);const y=bangkok.getUTCFullYear(),mo=bangkok.getUTCMonth(),d=bangkok.getUTCDate();
       for(const [label,from] of [['วันนี้',Date.UTC(y,mo,d)-7*3600000],['เดือนนี้',Date.UTC(y,mo,1)-7*3600000],['ปีนี้',Date.UTC(y,0,1)-7*3600000]] as const){const r=this.store.report(from,now+1);f(label,'**'+thb(r.total)+'**\n'+r.count+' รายการ');}
@@ -82,13 +91,13 @@ export class Control {
       f('Manager',c.managerRoles.map(id=>'<@&'+id+'>').join(' ').slice(0,1000)||'ยังไม่ตั้ง',false);f('Staff',c.staffRoles.map(id=>'<@&'+id+'>').join(' ').slice(0,1000)||'ยังไม่ตั้ง',false);
       components.push(row(btn('roles','กำหนดสิทธิ์'),nav('pin','รหัสยืนยันชำระเงิน',ButtonStyle.Primary),nav('adminAbuse','Anti-Admin Abuse')),back());
     }else if(page==='pin'){
-      embed.setDescription('Owner เท่านั้นที่เพิ่ม เปลี่ยน หรือลบรหัสของแอดมินแต่ละคน • รหัสตัวเลข 3–12 หลักสำหรับปุ่มชำระเงินสำเร็จ (แนะนำ 8–12 หลัก) ไม่ใช่รหัส Discord');
+      embed.setDescription('Manager เท่านั้นที่เพิ่ม เปลี่ยน หรือลบรหัสของแอดมินแต่ละคน • รหัสตัวเลข 3–12 หลักสำหรับปุ่มชำระเงินสำเร็จ (แนะนำ 8–12 หลัก) ไม่ใช่รหัส Discord');
       const enrolled=this.store.db.prepare("SELECT k FROM kv WHERE k LIKE 'payment-pin:%' ORDER BY k").all().map(r=>String(r.k).slice('payment-pin:'.length));
       f('ตั้งรหัสแล้ว',enrolled.length+' คน',false);
       if(enrolled.length)f('บัญชีที่มีรหัส',enrolled.slice(0,25).map(id=>'<@'+id+'>').join(' ').slice(0,1000)+(enrolled.length>25?' …':''),false);
       components.push(new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId('c:pinSet').setPlaceholder('เลือกแอดมินเพื่อเพิ่ม / เปลี่ยนรหัส')),new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId('c:pinRemove').setPlaceholder('เลือกแอดมินเพื่อลบรหัส')),back('admin'));
     }else if(page==='operations'){
-      embed.setDescription('ตรวจสอบการทำงานของ NutGuard โดยไม่ต้องเข้าหน้าโฮสต์');
+      embed.setDescription('ตรวจสอบการทำงานของ Srisrawat Bot โดยไม่ต้องเข้าหน้าโฮสต์');
       f('สำรองฐานข้อมูล',onoff(c.advanced.autoBackup));f('รายงานรายวัน',onoff(c.advanced.dailySummary));f('แจ้งเตือนงาน',onoff(c.advanced.unclaimedAlert));
       components.push(row(nav('botStatus','สถานะบอท',ButtonStyle.Primary),nav('database','ฐานข้อมูล'),nav('errors','ข้อผิดพลาด')),row(nav('autoBackup','Auto Backup'),nav('automation','ระบบอัตโนมัติ'),nav('permissions','ตรวจสิทธิ์')),back());
     }else if(page==='adminAbuse'){
@@ -160,7 +169,7 @@ export class Control {
       f('ห้องตั้งค่า',c.settingsChannel?'<#'+c.settingsChannel+'>':'ยังไม่ตั้ง');f('ห้อง Security',c.securityChannel?'<#'+c.securityChannel+'>':'ยังไม่ตั้ง');f('ห้อง Welcome',c.welcomeChannel?'<#'+c.welcomeChannel+'>':'ยังไม่ตั้ง');
       components.push(row(btn('channels','ตั้งค่าห้อง',ButtonStyle.Primary),btn('welcome','ตั้งค่า Welcome')),back());
     }
-    return {embeds:[embed],components,allowedMentions:safe,content:''};
+    return {embeds:[embed],components:compactButtonRows(components),allowedMentions:safe,content:''};
   }
   async refreshView(g:Guild,page:string){
     if(['health','permissions'].includes(page))await this.ops.health(g);
@@ -170,7 +179,7 @@ export class Control {
   async render(g:Guild,c:Config,page=this.page()){
     const channel=await g.channels.fetch(c.settingsChannel);if(channel?.type!==ChannelType.GuildText)throw Error('ห้องตั้งค่าไม่ถูกต้อง');
     const id=this.store.get('controlMessage','');const msg=id?await channel.messages.fetch(id).catch(()=>null):null;
-    if(!msg||msg.author.id!==g.client.user?.id)throw Error('ใช้ /nutguard เพื่อเปิด Control Center ใหม่');
+    if(!msg||msg.author.id!==g.client.user?.id)throw Error('ใช้ /srisrawat เพื่อเปิด Control Center ใหม่');
     if(channel.permissionsFor(g.roles.everyone)?.has('ViewChannel')!==false){await msg.edit({content:'Control Center ถูกระงับ: กรุณาตั้งห้องเป็นส่วนตัว',embeds:[],components:[]});throw Error('ห้องตั้งค่าต้องเป็นห้องส่วนตัว');}
     await msg.edit(this.panel(c,page));this.store.set('controlPage',page);
   }
@@ -182,14 +191,14 @@ export class Control {
     for(const id of [c.settingsChannel,c.accountingChannel,c.securityChannel].filter(Boolean)){const ch=channels.get(id);if(ch&&ch.permissionsFor(g.roles.everyone)?.has('ViewChannel'))throw Error('ห้องตั้งค่า/บัญชี/ความปลอดภัยต้องเป็นห้องส่วนตัว');}
   }
   async interact(i:any){
-    const g=i.guild as Guild;const m=await g.members.fetch({user:i.user.id,force:true});const roles=[...m.roles.cache.keys()];let c=this.store.config();const owner=g.ownerId===m.id;
-    if(!canManage(g.ownerId,m.id,roles,c))throw Error('เฉพาะ Owner หรือ Manager');
+    const g=i.guild as Guild;const m=await g.members.fetch({user:i.user.id,force:true});const roles=[...m.roles.cache.keys()];let c=this.store.config();
+    if(!canManage(g.ownerId,m.id,roles,c))throw Error('เฉพาะ Manager');
     if(i.channelId!==c.settingsChannel)throw Error('ใช้ในห้องตั้งค่าบอทเท่านั้น');
     const action=i.customId?.split(':')[1]||i.commandName;
     if(action==='dismiss-export'){await responses.dismiss(i);return;}
-    if(action==='nutguard'){
+    if(action==='srisrawat'||action==='nutguard'){
       await responses.acknowledge(i);await this.serial.run('config',async()=>{
-        c=this.store.config();const ch=await g.channels.fetch(c.settingsChannel);if(ch?.type!==ChannelType.GuildText)throw Error('ห้องตั้งค่าไม่ถูกต้อง');await this.checkChannels(g,c);
+        c=this.store.config();const fresh=await g.members.fetch({user:m.id,force:true});if(!canManage(g.ownerId,m.id,[...fresh.roles.cache.keys()],c)||i.channelId!==c.settingsChannel)throw Error('สิทธิ์หรือห้องตั้งค่าเปลี่ยนแล้ว');const ch=await g.channels.fetch(c.settingsChannel);if(ch?.type!==ChannelType.GuildText)throw Error('ห้องตั้งค่าไม่ถูกต้อง');await this.checkChannels(g,c);
         const old=this.store.get<string>('controlMessage','');const msg=old?await ch.messages.fetch(old).catch(e=>{if((e as any)?.code===10008)return null;throw e;}):null;
         if(msg&&msg.author.id===g.client.user?.id)await msg.edit(this.panel(c));else{const sent=await ch.send(this.panel(c));this.store.set('controlMessage',sent.id);}
         this.store.set('controlPage','home');
@@ -199,26 +208,26 @@ export class Control {
       const page=action==='nav'?i.customId.split(':')[2]:action==='refresh'?this.page():action==='image'?'shop':action;
       if(!Object.hasOwn(titles,page))throw Error('ไม่พบเมนู');
       await responses.acknowledge(i,[this.store.get('controlMessage','')]);
-      await this.serial.run('config',async()=>{await this.refreshView(g,page);await this.render(g,this.store.config(),page);});
+      await this.serial.run('config',async()=>{const live=this.store.config(),fresh=await g.members.fetch({user:m.id,force:true});if(!canManage(g.ownerId,m.id,[...fresh.roles.cache.keys()],live)||i.channelId!==live.settingsChannel)throw Error('สิทธิ์หรือห้องตั้งค่าเปลี่ยนแล้ว');await this.refreshView(g,page);await this.render(g,this.store.config(),page);});
       await responses.silent(i);return;
     }
     if(action==='emergency'){
-      if(!owner)throw Error('เฉพาะ Owner');
+
       await i.showModal(modal('emergency','ยืนยัน Emergency Lockdown',[field('confirm','พิมพ์ LOCK เพื่อยืนยัน','',false,true)]));return;
     }
     if(action==='adminAbuseSettings'){
-      if(!owner)throw Error('เฉพาะ Owner');
+
       await i.showModal(modal('adminAbuseSettings','Anti-Admin Abuse',[field('enabled','เปิด true / ปิด false',String(c.advanced.adminAbuse),false,true),field('count','จำนวนเหตุการณ์ใน 60 วินาที',String(c.advanced.adminActions),false,true)]));return;
     }
     if(action==='automationSettings'){
-      if(!owner)throw Error('เฉพาะ Owner');
+
       await i.showModal(modal('automationSettings','ตั้งระบบอัตโนมัติ',[field('unclaimed','แจ้งงานยังไม่รับหลัง (นาที)',String(c.advanced.unclaimedMinutes),false,true),field('keep','จำนวนชุด Backup (1–14)',String(c.advanced.backupDays),false,true)]));return;
     }
     if(action==='orderLookup'){await i.showModal(modal('orderLookup','ค้นหารายการสั่งซื้อ',[field('id','Ticket / Channel / Thread ID','',false,true)]));return;}
     if(action==='pinSet'||action==='pinRemove'){
-      if(!owner)throw Error('เฉพาะ Owner จัดการรหัสยืนยัน');
+
       const target=await g.members.fetch({user:i.values[0],force:true});
-      if(target.user.bot||(action==='pinSet'&&!canStaff(g.ownerId,target.id,[...target.roles.cache.keys()],c)))throw Error('เลือกสมาชิกที่มีสิทธิ์แอดมิน NutGuard');
+      if(target.user.bot||(action==='pinSet'&&!canStaff(g.ownerId,target.id,[...target.roles.cache.keys()],c)))throw Error('เลือกสมาชิกที่มีสิทธิ์แอดมิน Srisrawat Bot');
       if(action==='pinSet'){
         await i.showModal(new ModalBuilder().setCustomId('c:save:pinSet:'+target.id).setTitle('ตั้งรหัสยืนยันของแอดมิน').addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('pin').setLabel('รหัสส่วนตัว (3–12 ตัวเลข)').setStyle(TextInputStyle.Short).setMinLength(3).setMaxLength(12).setRequired(true))));return;
       }
@@ -226,9 +235,9 @@ export class Control {
     }
     if(action==='rateAdd'){await i.showModal(modal('rateAdd','เพิ่มหรือแก้ไขเรท',[field('key','รหัสเดิม หรือเว้นว่างเพื่อเพิ่ม'),field('name','ชื่อเซิร์ฟเวอร์','',false,true),field('rate','บาทต่อ M','',false,true)]));return;}
     if(action==='rateRemove'){await i.showModal(modal('rateRemove','ลบเรท',[field('key','รหัสเรทตามรายการ','',false,true)]));return;}
-    if(action==='channels'){if(!owner)throw Error('เฉพาะ Owner เปลี่ยนห้อง');await i.showModal(modal('channels','กำหนดห้องที่มีอยู่แล้ว',[field('settings','ID ห้องตั้งค่า',c.settingsChannel,false,true),field('account','ID ห้องบัญชี',c.accountingChannel),field('security','ID ห้อง Security',c.securityChannel),field('welcome','ID ห้อง Welcome',c.welcomeChannel),field('lock','ID ห้องที่จะล็อก (คั่นด้วยช่องว่าง)',c.lockdownChannels.join(' '),true)]));return;}
-    if(action==='ticket'){if(!owner)throw Error('เฉพาะ Owner');await i.showModal(modal('ticket','ตั้งค่า Ticket Tool',[field('bot','ID Ticket Tool',c.ticketBotId,false,true),field('categories','ID Category Ticket (คั่นด้วยช่องว่าง)',c.ticketCategories.join(' '),true,true)]));return;}
-    if(action==='roles'){if(!owner)throw Error('เฉพาะ Owner');await i.showModal(modal('roles','กำหนดสิทธิ์แอดมิน',[field('manager','ID ยศ Manager',c.managerRoles.join(' '),true),field('staff','ID ยศ Staff',c.staffRoles.join(' '),true)]));return;}
+    if(action==='channels'){await i.showModal(modal('channels','กำหนดห้องที่มีอยู่แล้ว',[field('settings','ID ห้องตั้งค่า',c.settingsChannel,false,true),field('account','ID ห้องบัญชี',c.accountingChannel),field('security','ID ห้อง Security',c.securityChannel),field('welcome','ID ห้อง Welcome',c.welcomeChannel),field('lock','ID ห้องที่จะล็อก (คั่นด้วยช่องว่าง)',c.lockdownChannels.join(' '),true)]));return;}
+    if(action==='ticket'){await i.showModal(modal('ticket','ตั้งค่า Ticket Tool',[field('bot','ID Ticket Tool',c.ticketBotId,false,true),field('categories','ID Category Ticket (คั่นด้วยช่องว่าง)',c.ticketCategories.join(' '),true,true)]));return;}
+    if(action==='roles'){await i.showModal(modal('roles','กำหนดสิทธิ์แอดมิน',[field('manager','ID ยศ Manager',c.managerRoles.join(' '),true),field('staff','ID ยศ Staff',c.staffRoles.join(' '),true)]));return;}
     if(action==='welcome'){await i.showModal(modal('welcome','ตั้งค่า Welcome',[field('text','ข้อความ {mention} {server} {members}',c.welcomeText,true,true),field('color','สี HEX เช่น EAB308',c.welcomeColor.toString(16).padStart(6,'0'),false,true)]));return;}
     if(action==='response'){await i.showModal(modal('response','โหมดตอบสนอง',[field('value','alert หรือ restrict',c.response,false,true)]));return;}
     if(action==='raidThreshold'){await i.showModal(modal('raidThreshold','เกณฑ์ Anti-Raid',[field('count','จำนวนคนเข้าที่ถือเป็น Raid',String(c.raidCount),false,true),field('seconds','ช่วงเวลา Raid (วินาที)',String(c.raidSeconds),false,true),field('minutes','Timeout บัญชีใหม่ (นาที)',String(c.raidTimeoutMinutes),false,true)]));return;}
@@ -244,11 +253,10 @@ export class Control {
       c=this.store.config();const fresh=await g.members.fetch({user:m.id,force:true});if(!canManage(g.ownerId,m.id,[...fresh.roles.cache.keys()],c)||i.channelId!==c.settingsChannel)throw Error('สิทธิ์หรือห้องตั้งค่าเปลี่ยนแล้ว');const old=JSON.stringify(c);
       if(action==='save'){
         const kind=i.customId.split(':')[2];
-        if(['channels','ticket','roles','pinSet','pinRemove','emergency','adminAbuseSettings','automationSettings'].includes(kind)&&g.ownerId!==m.id)throw Error('เฉพาะ Owner');
         if(kind==='emergency'){
           if(text(i,'confirm')!=='LOCK')throw Error('พิมพ์ LOCK เพื่อยืนยัน');
           if(!c.lockdownChannels.length)throw Error('ยังไม่ได้ตั้งห้อง Lockdown');
-          const count=await this.security.lock(g,true);await this.security.log(g,'emergency-lockdown',m.id,'Owner สั่งล็อกฉุกเฉิน • ล็อกใหม่ '+count+' ห้อง');
+          const count=await this.security.lock(g,true);await this.security.log(g,'emergency-lockdown',m.id,'Manager สั่งล็อกฉุกเฉิน • ล็อกใหม่ '+count+' ห้อง');
           await this.render(g,c,'raid');await responses.notice(i,'ล็อกใหม่ '+count+' ห้อง · ตรวจห้องที่เลือกไว้',RESPONSE_TIMES.error);return;
         }else if(kind==='adminAbuseSettings'){
           const value=text(i,'enabled');if(value!=='true'&&value!=='false')throw Error('ใช้ true หรือ false');
@@ -267,7 +275,7 @@ export class Control {
         else if(kind==='rateRemove'){const key=text(i,'key');if(!Object.hasOwn(c.rates,key))throw Error('ไม่พบเรท');delete c.rates[key];}
         else if(kind==='channels'){c.settingsChannel=idOrEmpty(text(i,'settings'));c.accountingChannel=idOrEmpty(text(i,'account'));c.securityChannel=idOrEmpty(text(i,'security'));c.welcomeChannel=idOrEmpty(text(i,'welcome'));c.lockdownChannels=ids(text(i,'lock'));await this.checkChannels(g,c);}
         else if(kind==='ticket'){c.ticketBotId=idOrEmpty(text(i,'bot'));if(!c.ticketBotId||(await g.members.fetch(c.ticketBotId)).user.bot!==true)throw Error('ID ต้องเป็นบอทในเซิร์ฟเวอร์');c.ticketCategories=ids(text(i,'categories'));await this.checkChannels(g,c);}
-        else if(kind==='roles'){c.managerRoles=ids(text(i,'manager'));c.staffRoles=ids(text(i,'staff'));const rs=await g.roles.fetch();if([...c.managerRoles,...c.staffRoles].some(x=>x===g.id||!rs.has(x)))throw Error('ยศไม่ถูกต้อง');}
+        else if(kind==='roles'){c.managerRoles=ids(text(i,'manager'));if(!c.managerRoles.length)throw Error('ต้องมี Manager Role อย่างน้อยหนึ่งยศ');c.staffRoles=ids(text(i,'staff'));const rs=await g.roles.fetch();if([...c.managerRoles,...c.staffRoles].some(x=>x===g.id||!rs.has(x)))throw Error('ยศไม่ถูกต้อง');}
         else if(kind==='welcome'){c.welcomeText=text(i,'text');if(!/^[0-9a-f]{6}$/i.test(text(i,'color')))throw Error('สีไม่ถูกต้อง');c.welcomeColor=parseInt(text(i,'color'),16);}
         else if(kind==='response'){const v=text(i,'value');if(v!=='alert'&&v!=='restrict')throw Error('ใช้ alert หรือ restrict');c.response=v;}
         else if(kind==='raidThreshold'){c.raidCount=decimal(text(i,'count'),0,100);c.raidSeconds=decimal(text(i,'seconds'),0,120);c.raidTimeoutMinutes=decimal(text(i,'minutes'),0,60);}
@@ -278,10 +286,10 @@ export class Control {
         else if(kind==='allow'){c.whitelist=ids(text(i,'ids'));c.inviteAllow=text(i,'invite').split(/[\s,]+/).filter(Boolean);c.blockedDomains=text(i,'domains').toLowerCase().split(/[\s,]+/).filter(Boolean);if(c.blockedDomains.some(d=>!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)))throw Error('กรอกเฉพาะชื่อโดเมน');}
         else throw Error('ไม่พบเมนู');
       }else if(action==='automationRules'){
-        if(!owner)throw Error('เฉพาะ Owner');const keys=['dailySummary','unclaimedAlert','autoBackup'] as const;
+        const keys=['dailySummary','unclaimedAlert','autoBackup'] as const;
         if(i.values.some((k:string)=>!keys.includes(k as typeof keys[number])))throw Error('ไม่พบระบบอัตโนมัติ');for(const key of keys)c.advanced[key]=i.values.includes(key);
       }else if(action==='incidentToggle'){
-        if(!owner)throw Error('เฉพาะ Owner');c.advanced.groupIncidents=!c.advanced.groupIncidents;
+        c.advanced.groupIncidents=!c.advanced.groupIncidents;
       }else if(action==='salesPeriod'){
         const page=i.customId.split(':')[2],period=i.values[0] as Period;
         if(!['serverSales','staffSales','report'].includes(page)||!PERIODS.includes(period))throw Error('ช่วงเวลาไม่ถูกต้อง');
@@ -289,10 +297,10 @@ export class Control {
       }else if(action==='rules'){const page=i.customId.split(':')[2];if(!Object.hasOwn(groups,page)||i.values.some((x:string)=>!groups[page].includes(x as Rule)))throw Error('หมวดระบบไม่ถูกต้อง');for(const k of groups[page])c.enabled[k]=i.values.includes(k);}
       else if(action==='payment-image'||action==='welcome-image'){const b=await attachmentBytes(i.options.getAttachment('image',true),5*1024*1024);const ext=imageExt(b),path=join(this.dir,action);writeFileSync(path+'.tmp',b,{mode:0o600});renameSync(path+'.tmp',path);if(action==='payment-image')c.paymentImage=ext;else c.welcomeImage=ext;}
       else if(action==='config-import'){
-        if(!owner)throw Error('เฉพาะ Owner');
+
         const b=await attachmentBytes(i.options.getAttachment('file',true),1024*1024);
         const data=JSON.parse(b.toString('utf8')).config;
-        if(!data||typeof data!=='object'||Array.isArray(data))throw Error('ไฟล์ไม่ใช่ NutGuard backup');
+        if(!data||typeof data!=='object'||Array.isArray(data))throw Error('ไฟล์ไม่ใช่ Srisrawat Bot backup');
         const next=defaults();
         // Import only recognized fields and validate references against this guild.
         for(const k of ['settingsChannel','accountingChannel','securityChannel','welcomeChannel','ticketBotId'] as const){if(typeof data[k]!=='string')throw Error('ข้อมูล '+k+' ไม่ถูกต้อง');next[k]=idOrEmpty(data[k]);}
@@ -313,23 +321,23 @@ export class Control {
         }
         next.response=data.response;next.welcomeText=data.welcomeText;next.welcomeColor=data.welcomeColor;
         next.paymentImage=c.paymentImage;next.welcomeImage=c.welcomeImage;
-        await this.checkChannels(g,next);const rs=await g.roles.fetch();if([...next.managerRoles,...next.staffRoles].some(x=>x===g.id||!rs.has(x)))throw Error('ยศใน Backup ไม่ตรงกับเซิร์ฟเวอร์');
+        if(!next.managerRoles.length)throw Error('Backup ต้องมี Manager Role อย่างน้อยหนึ่งยศ');await this.checkChannels(g,next);const rs=await g.roles.fetch();if([...next.managerRoles,...next.staffRoles].some(x=>x===g.id||!rs.has(x)))throw Error('ยศใน Backup ไม่ตรงกับเซิร์ฟเวอร์');
         if(next.ticketBotId&&!(await g.members.fetch(next.ticketBotId)).user.bot)throw Error('ID Ticket Tool ไม่ถูกต้อง');
         c=next;
       }
       else if(action==='csv'){
-        const file=salesCSV(this.ops.periodOrders());await i.editReply({content:'ยอดขาย '+periodLabels[this.ops.period()]+' • จำนวน K และบาท • ข้อมูลจากรายการรับชำระแล้ว',files:[new AttachmentBuilder(file,{name:'nutguard-sales.csv'})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'csv');return;
+        const file=salesCSV(this.ops.periodOrders());await i.editReply({content:'ยอดขาย '+periodLabels[this.ops.period()]+' • จำนวน K และบาท • ข้อมูลจากรายการรับชำระแล้ว',files:[new AttachmentBuilder(file,{name:'srisrawat-sales.csv'})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'csv');return;
       }
       else if(action==='permissionExport'){
         const h=this.store.get<Health|null>('opsHealth',null);if(!h)throw Error('กรุณาตรวจสิทธิ์ก่อน');
         const file=Buffer.from('Permission Checker '+dateText(h.at)+'\nตรวจ '+h.checks+' รายการ\n'+(h.issues.join('\n')||'ไม่พบปัญหาในการตรวจ'),'utf8');
-        await i.editReply({content:'ผลตรวจสิทธิ์',files:[new AttachmentBuilder(file,{name:'nutguard-permissions.txt'})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'permissionExport');return;
+        await i.editReply({content:'ผลตรวจสิทธิ์',files:[new AttachmentBuilder(file,{name:'srisrawat-permissions.txt'})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'permissionExport');return;
       }
       else if(action==='healthCheck'||action==='databaseCheck'){
         const page=action==='databaseCheck'?'database':this.page()==='permissions'?'permissions':'health';await this.refreshView(g,page);await this.render(g,c,page);await responses.silent(i);return;
       }
       else if(action==='backupToday'){
-        if(!owner)throw Error('เฉพาะ Owner');await this.ops.backup(Date.now(),true);await this.render(g,c,'autoBackup');await responses.success(i);return;
+        await this.ops.backup(Date.now(),true);await this.render(g,c,'autoBackup');await responses.success(i);return;
       }
       else if(action==='ticketRecovery'||action==='unclaimedScan'){
         if(!this.tickets)throw Error('Ticket service ไม่พร้อม');
@@ -338,10 +346,10 @@ export class Control {
         await responses.silent(i);return;
       }
       else if(action==='stafflogs'){const r=this.store.db.prepare("SELECT * FROM logs WHERE event IN ('claim','transfer','payment','completed','cancel','config','quote','ticket-bind','payment-pin-set','payment-pin-remove','order-adjustment','emergency-lockdown') ORDER BY id DESC LIMIT 50").all();await i.editReply({content:'Staff Logs ล่าสุด 50 รายการ',files:[new AttachmentBuilder(Buffer.from(JSON.stringify(r,null,2)),{name:'staff-logs.json'})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'stafflogs');return;}
-      else if(action==='backup'){if(!c.enabled.backup)throw Error('Backup ถูกปิด');const b=await this.security.backup(g);const files=[new AttachmentBuilder(Buffer.from(JSON.stringify({config:c,structure:b},null,2)),{name:'nutguard-backup.json'})];for(const [k,ext] of [['payment-image',c.paymentImage],['welcome-image',c.welcomeImage]])if(ext&&existsSync(join(this.dir,k)))files.push(new AttachmentBuilder(join(this.dir,k),{name:k+'.'+ext}));
-        await i.editReply({content:'Backup โครงสร้างและค่าตั้งค่า (ไม่รวมฐานข้อมูลยอดขาย) · ใช้ /config-import เพื่อนำเข้าการตั้งค่าในเซิร์ฟเวอร์เดิม · Restore จะสร้างเฉพาะสิ่งที่หายและจำกัดสิทธิ์โดยค่าเริ่มต้น',files,components:[owner?row(btn('restore','ยืนยันกู้คืนสิ่งที่หาย',ButtonStyle.Danger),btn('dismiss-export','ปิด')):row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'backup');return;}
-      else if(action==='restore'){if(!owner||!c.enabled.backup)throw Error('เฉพาะ Owner');const r=await this.security.restore(g);this.store.log('restore',m.id,r);await responses.notice(i,'สร้างใหม่ '+r.created+' รายการ · ข้าม '+r.skipped+' รายการ ตรวจสิทธิ์และจัดลำดับยศด้วยตนเอง',RESPONSE_TIMES.error);return;}
-      else if(action==='unlock'){if(!owner)throw Error('เฉพาะ Owner');await responses.notice(i,'ปลดล็อกแล้ว รายการที่ต้องตรวจด้วยตนเอง: '+await this.security.unlock(g),RESPONSE_TIMES.error);return;}
+      else if(action==='backup'){if(!c.enabled.backup)throw Error('Backup ถูกปิด');const b=await this.security.backup(g);const files=[new AttachmentBuilder(Buffer.from(JSON.stringify({config:c,structure:b},null,2)),{name:'srisrawat-backup.json'})];for(const [k,ext] of [['payment-image',c.paymentImage],['welcome-image',c.welcomeImage]])if(ext&&existsSync(join(this.dir,k)))files.push(new AttachmentBuilder(join(this.dir,k),{name:k+'.'+ext}));
+        await i.editReply({content:'Backup โครงสร้างและค่าตั้งค่า (ไม่รวมฐานข้อมูลยอดขาย) · ใช้ /config-import เพื่อนำเข้าการตั้งค่าในเซิร์ฟเวอร์เดิม · Restore จะสร้างเฉพาะสิ่งที่หายและจำกัดสิทธิ์โดยค่าเริ่มต้น',files,components:[row(btn('restore','ยืนยันกู้คืนสิ่งที่หาย',ButtonStyle.Danger),btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'backup');return;}
+      else if(action==='restore'){if(!c.enabled.backup)throw Error('Backup ถูกปิด');const r=await this.security.restore(g);this.store.log('restore',m.id,r);await responses.notice(i,'สร้างใหม่ '+r.created+' รายการ · ข้าม '+r.skipped+' รายการ ตรวจสิทธิ์และจัดลำดับยศด้วยตนเอง',RESPONSE_TIMES.error);return;}
+      else if(action==='unlock'){await responses.notice(i,'ปลดล็อกแล้ว รายการที่ต้องตรวจด้วยตนเอง: '+await this.security.unlock(g),RESPONSE_TIMES.error);return;}
       else throw Error('ไม่พบเมนู');
       if(JSON.stringify(c)!==old){this.store.set('config',c);this.store.log('config',m.id,{action:i.customId||action,before:JSON.parse(old),after:c});}
       if(c.settingsChannel!==JSON.parse(old).settingsChannel){

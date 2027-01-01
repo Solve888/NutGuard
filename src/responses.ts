@@ -67,7 +67,7 @@ export class CleanResponses {
     await this.replace(this.key(i,'transfer'),()=>i.deleteReply(),RESPONSE_TIMES.menu);
   }
   async dismiss(i:any){
-    if(!this.privateSource(i))throw Error('ปิดได้เฉพาะข้อความส่วนตัวของ NutGuard');
+    if(!this.privateSource(i))throw Error('ปิดได้เฉพาะข้อความส่วนตัวของ Srisrawat Bot');
     await this.acknowledge(i,[],true);
     await this.silent(i);
   }

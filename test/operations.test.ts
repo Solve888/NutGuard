@@ -48,7 +48,7 @@ test('daily report uses yesterday in Thai time, is idempotent across restart and
   const g:any={roles:{everyone:{}},client:{user:{id:'bot'}},channels:{fetch:async()=>ch}};
   await new Operations(s,'.').dailySummary(g,now-2*60000);assert.equal(sends,0);
   await new Operations(s,'.').dailySummary(g,now);await new Operations(s,'.').dailySummary(g,now+60000);
-  assert.equal(sends,1);assert.equal(messages.first().embeds[0].footer.text,'NutGuard daily 2027-01-01');assert.match(messages.first().embeds[0].fields[0].value,/12/);
+  assert.equal(sends,1);assert.equal(messages.first().embeds[0].footer.text,'Srisrawat Bot daily 2027-01-01');assert.match(messages.first().embeds[0].fields[0].value,/12/);
   assert.equal(s.report(0,now).total,1200);
   s.db.close();
 });
@@ -137,13 +137,11 @@ test('order adjustment in waiting ticket invalidates pre-adjustment payment PIN 
   await assert.rejects(()=>svc.interact(i('t:payment-pin:payment:1','payment',{pin:'785'})),/ไม่พร้อม/);
   assert.equal(s.ticket(t.id)?.stage,'awaiting');assert.equal(orderEvents(s,t.id).filter(r=>r.event==='order-adjustment').length,1);s.db.close();
 });
-test('only Owner can open emergency lock and automation settings modals',async()=>{
+test('only Manager can open emergency lock, automation and role settings modals',async()=>{
   const s=new Store(':memory:');const c=s.config();c.settingsChannel='settings';c.managerRoles=['manager'];s.set('config',c);
-  const control=new Control(s,new Security(s),'.');const guild={ownerId:'owner',members:{fetch:async({user}:any)=>({id:user,roles:{cache:new Collection([['manager',{}]])}})}};
+  const control=new Control(s,new Security(s),'.');const guild={ownerId:'owner',members:{fetch:async({user}:any)=>({id:user,roles:{cache:new Collection(user==='manager'?[['manager',{}]]:[])}})}};
   const i=(customId:string,id='manager')=>({customId,user:{id},guild,channelId:'settings',showModal:async(modal:any)=>{modal.toJSON();}});
-  await assert.rejects(()=>control.interact(i('c:emergency')),/เฉพาะ Owner/);
-  await assert.rejects(()=>control.interact(i('c:automationSettings')),/เฉพาะ Owner/);
-  await control.interact(i('c:emergency','owner'));s.db.close();
+  for(const action of ['emergency','automationSettings','adminAbuseSettings','roles','channels','ticket']){await assert.rejects(()=>control.interact(i('c:'+action,'owner')),/เฉพาะ Manager/);await control.interact(i('c:'+action));}s.db.close();
 });
 
 test('new unclaimed batch replaces only the bot operational alert',async()=>{
