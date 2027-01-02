@@ -219,7 +219,8 @@ export class Operations {
       for(const ch of [...channels.values(),...(threads?.values()||[])]){
         if(!isTicketChannel(ch)||seen.has(ch.id)||!tickets.candidate(ch,c))continue;seen.add(ch.id);
         const t=this.store.ticket(ch.id);
-        if(!full&&(!t||t.panelMessage&&!t.panelMovePending&&!t.stalePanels?.length&&!(t.stage==='paid'&&!t.accountMessage)&&!(t.stage==='awaiting'&&!t.paymentMessage)))continue;
+        if(!t&&!tickets.matchesSalesTopic(ch,c))continue;
+        if(!full&&(!t||t.panelMessage&&!t.panelMovePending&&!t.stalePanels?.length&&!t.paymentRefreshPending&&!(t.stage==='paid'&&!t.accountMessage)&&!(t.stage==='awaiting'&&!t.paymentMessage)))continue;
         checked++;try{await tickets.detect(ch,false,true);}catch{failed++;}
       }
       this.store.set('opsRecovery',{at:Date.now(),checked,failed});return {checked,failed};

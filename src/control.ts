@@ -1,5 +1,5 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, AttachmentBuilder, type Guild } from 'discord.js';
-import { VERSION, SECURITY, defaults, type Config, type Rule, type Store, type AdvancedConfig, decimal, ids, thb, displayAmount, canManage, canStaff, Serial } from './core.ts';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder, LabelBuilder, ChannelType, AttachmentBuilder, type Guild } from 'discord.js';
+import { VERSION, SECURITY, defaults, type Config, type ServerRate, type Rule, type Store, type AdvancedConfig, decimal, ids, ticketPrefixes, thb, displayAmount, canManage, canStaff, Serial } from './core.ts';
 import { Security } from './security.ts';
 import { responses, RESPONSE_TIMES } from './responses.ts';
 import { Operations, PERIODS, periodLabels, breakdown, salesCSV, orderEvents, recentIncidents, recentErrors, type Period, type Health } from './operations.ts';
@@ -23,10 +23,10 @@ const field=(id:string,label:string,value='',long=false,required=false)=>new Act
 const modal=(id:string,title:string,fields:ActionRowBuilder<TextInputBuilder>[])=>new ModalBuilder().setCustomId('c:save:'+id).setTitle(title).addComponents(fields);
 const idOrEmpty=(s:string)=>{const a=ids(s);if(a.length>1)throw Error('ใส่ ID เดียว');return a[0]||'';};
 const text=(i:any,k:string)=>i.fields.getTextInputValue(k).trim();
-const formatRates=(c:Config)=>Object.entries(c.rates).map(([k,r])=>'**'+r.name+'** · '+thb(r.satang)+'/M — '+thb(Math.round(r.satang/10))+'/100K\n`'+k+'`').join('\n').slice(0,3800)||'ยังไม่มีเรท';
+const formatRates=(c:Config)=>Object.entries(c.rates).map(([k,r])=>'**'+r.name+'** · '+'K: '+thb(r.satangK??r.satang)+'/M · M: '+thb(r.satang)+'/M\n`'+k+'`').join('\n').slice(0,3800)||'ยังไม่มีเรท';
 const descriptions:Record<Rule,string>={raid:'การเข้าพร้อมกัน',nuke:'การทำลายโครงสร้าง',spam:'ข้อความรัว',massBan:'แบนหมู่',massKick:'เตะหมู่',channelDelete:'ลบห้อง',roleDelete:'ลบยศ',roleUpdate:'เปลี่ยนสิทธิ์ยศ',botAdd:'เพิ่มบอท',webhook:'Webhook',mention:'แท็กหมู่',phishing:'ลิงก์น่าสงสัย',invite:'ลิงก์เชิญ',impersonation:'เลียนแบบชื่อ',lockdown:'ล็อกดาวน์',whitelist:'Whitelist',backup:'Backup',logs:'Log'};
 const groups:Record<string,Rule[]>={raid:['raid','lockdown'],server:['nuke','massBan','massKick','channelDelete','roleDelete','roleUpdate','botAdd','webhook'],messages:['spam','mention','phishing','invite','impersonation'],tools:['whitelist','backup','logs']};
-const titles:Record<string,string>={home:'ภาพรวม',shop:'ร้านค้าและ Ticket',rate:'เรทราคา',sales:'บัญชีและยอดขาย',report:'สรุปยอดขาย',security:'ระบบรักษาความปลอดภัย',raid:'ป้องกัน Raid',server:'ป้องกันการทำลายเซิร์ฟเวอร์',messages:'ป้องกันข้อความและลิงก์',tools:'Whitelist และการกู้คืน',admin:'ตั้งค่าผู้ดูแล',pin:'รหัสยืนยันชำระเงิน',system:'ตั้งค่า Discord',operations:'ดูแลตัวบอท',adminAbuse:'Anti-Admin Abuse',incidents:'รายงานเหตุการณ์ Security',health:'Security Health Check',permissions:'Permission Checker',serverSales:'ยอดขายตามเซิร์ฟเวอร์',staffSales:'ยอดขายตามแอดมิน',history:'ประวัติคำสั่งซื้อ',unclaimed:'Ticket ยังไม่มีผู้รับงาน',recovery:'Ticket Recovery',botStatus:'สถานะบอท',database:'สุขภาพฐานข้อมูล',autoBackup:'สำรองข้อมูลอัตโนมัติ',errors:'Error Monitor',automation:'ระบบอัตโนมัติ'};
+const titles:Record<string,string>={home:'ภาพรวม',shop:'ร้านค้าและ Ticket',rate:'เรทราคา',payment:'รูปชำระเงิน',sales:'บัญชีและยอดขาย',report:'สรุปยอดขาย',security:'ระบบรักษาความปลอดภัย',raid:'ป้องกัน Raid',server:'ป้องกันการทำลายเซิร์ฟเวอร์',messages:'ป้องกันข้อความและลิงก์',tools:'Whitelist และการกู้คืน',admin:'ตั้งค่าผู้ดูแล',pin:'รหัสยืนยันชำระเงิน',system:'ตั้งค่า Discord',operations:'ดูแลตัวบอท',adminAbuse:'Anti-Admin Abuse',incidents:'รายงานเหตุการณ์ Security',health:'Security Health Check',permissions:'Permission Checker',serverSales:'ยอดขายตามเซิร์ฟเวอร์',staffSales:'ยอดขายตามแอดมิน',history:'ประวัติคำสั่งซื้อ',unclaimed:'Ticket ยังไม่มีผู้รับงาน',recovery:'Ticket Recovery',botStatus:'สถานะบอท',database:'สุขภาพฐานข้อมูล',autoBackup:'สำรองข้อมูลอัตโนมัติ',errors:'Error Monitor',automation:'ระบบอัตโนมัติ'};
 const onoff=(x:boolean)=>x?'🟢 เปิด':'⚪ ปิด';
 const dateText=(at:number)=>at?new Date(at).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'}):'ยังไม่ตรวจ';
 const smallSelect=(id:string,placeholder:string,options:{label:string;value:string;default?:boolean}[],multi=false)=>new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId('c:'+id).setPlaceholder(placeholder).setMinValues(multi?0:1).setMaxValues(multi?options.length:1).addOptions(options));
@@ -59,10 +59,15 @@ export class Control {
       components.push(row(nav('security','🛡️ ความปลอดภัย',ButtonStyle.Primary),nav('shop','🛒 ร้านค้าและ Ticket'),nav('sales','📊 บัญชีและยอดขาย')),row(nav('admin','👤 ผู้ดูแลและรหัส'),nav('system','⚙️ ตั้งค่า Discord'),nav('operations','📡 ดูแลบอท'),btn('refresh','รีเฟรช')));
     }else if(page==='shop'){
       f('เรท FiveM',Object.keys(c.rates).length+' เซิร์ฟเวอร์');f('รูปชำระเงิน',c.paymentImage?'พร้อมใช้':'ยังไม่ตั้ง');f('Ticket Bot',c.ticketBotId?'<@'+c.ticketBotId+'>':'ยังไม่ตั้ง');
-      embed.setDescription('ราคาคิดเป็นบาทต่อ M • รองรับ K และ M\nอัปโหลดรูปชำระเงินด้วย `/payment-image` ในห้องนี้');
-      components.push(row(nav('rate','เรท / เซิร์ฟเวอร์',ButtonStyle.Primary),btn('ticket','Ticket Bot')),row(nav('unclaimed','Ticket ยังไม่รับงาน'),nav('recovery','กู้สถานะ Ticket')),back());
+      embed.setDescription('ราคา 2 ช่วง • ขั้นต่ำ 100K • คิดเรทตามยอดทั้งหมด\nตั้ง Category หรือคำนำหน้าเฉพาะ Ticket ซื้อขาย');
+      components.push(row(nav('rate','เรท / เซิร์ฟเวอร์',ButtonStyle.Primary),nav('payment','รูปชำระเงิน',ButtonStyle.Success),btn('ticket','Ticket Bot')),row(nav('unclaimed','Ticket ยังไม่รับงาน'),nav('recovery','กู้สถานะ Ticket')),back());
+    }else if(page==='payment'){
+      const ready=!!c.paymentImage&&existsSync(join(this.dir,'payment-image'));
+      f('สถานะ',ready?'พร้อมใช้':'ยังไม่ตั้ง');
+      embed.setDescription('อัปโหลด PNG / JPG / WebP ไม่เกิน 5 MB • ดูรูปแบบส่วนตัว • ใช้ /payment ใน Ticket ตามเดิม');
+      components.push(row(btn('paymentUpload',ready?'เปลี่ยนรูป':'ตั้งรูป',ButtonStyle.Success),btn('paymentView','ดูรูปปัจจุบัน').setDisabled(!ready),btn('paymentDelete','ลบรูป',ButtonStyle.Danger).setDisabled(!ready)),back('shop'));
     }else if(page==='rate'){
-      embed.setDescription(formatRates(c));components.push(row(btn('rateAdd','เพิ่ม / แก้เรท',ButtonStyle.Success),btn('rateRemove','ลบเรท',ButtonStyle.Danger)),back('shop'));
+      embed.setDescription('K: 100K–999K · M: 1M ขึ้นไป\nทั้งสองเรทเป็นบาทต่อ M\n'+formatRates(c));components.push(row(btn('rateAdd','เพิ่ม / แก้เรท',ButtonStyle.Success),btn('rateRemove','ลบเรท',ButtonStyle.Danger)),back('shop'));
     }else if(page==='sales'){
       f('ห้องบัญชี',c.accountingChannel?'<#'+c.accountingChannel+'>':'ยังไม่ตั้ง');
       components.push(row(nav('report','สรุปยอดขาย',ButtonStyle.Primary),btn('stafflogs','ประวัติการทำงาน'),btn('channels','ตั้งค่าห้อง')),row(nav('history','ค้นหารายการ')),back());
@@ -176,9 +181,9 @@ export class Control {
     if(['health','database'].includes(page))this.ops.databaseHealth();
     if(page==='botStatus')this.store.set('opsGateway',{at:Date.now(),ping:g.client.ws.ping,ready:g.client.isReady()});
   }
-  async render(g:Guild,c:Config,page=this.page()){
-    const channel=await g.channels.fetch(c.settingsChannel);if(channel?.type!==ChannelType.GuildText)throw Error('ห้องตั้งค่าไม่ถูกต้อง');
-    const id=this.store.get('controlMessage','');const msg=id?await channel.messages.fetch(id).catch(()=>null):null;
+  async render(g:Guild,c:Config,page=this.page(),source?:any){
+    const channel=source?.channel?.id===c.settingsChannel?source.channel:await g.channels.fetch(c.settingsChannel);if(channel?.type!==ChannelType.GuildText)throw Error('ห้องตั้งค่าไม่ถูกต้อง');
+    const id=this.store.get('controlMessage','');const msg=id?(source?.message?.id===id&&source.message.author?.id===g.client.user?.id?source.message:await channel.messages.fetch(id).catch(()=>null)):null;
     if(!msg||msg.author.id!==g.client.user?.id)throw Error('ใช้ /srisrawat เพื่อเปิด Control Center ใหม่');
     if(channel.permissionsFor(g.roles.everyone)?.has('ViewChannel')!==false){await msg.edit({content:'Control Center ถูกระงับ: กรุณาตั้งห้องเป็นส่วนตัว',embeds:[],components:[]});throw Error('ห้องตั้งค่าต้องเป็นห้องส่วนตัว');}
     await msg.edit(this.panel(c,page));this.store.set('controlPage',page);
@@ -191,10 +196,24 @@ export class Control {
     for(const id of [c.settingsChannel,c.accountingChannel,c.securityChannel].filter(Boolean)){const ch=channels.get(id);if(ch&&ch.permissionsFor(g.roles.everyone)?.has('ViewChannel'))throw Error('ห้องตั้งค่า/บัญชี/ความปลอดภัยต้องเป็นห้องส่วนตัว');}
   }
   async interact(i:any){
-    const g=i.guild as Guild;const m=await g.members.fetch({user:i.user.id,force:true});const roles=[...m.roles.cache.keys()];let c=this.store.config();
+    const g=i.guild as Guild;const action=i.customId?.split(':')[1]||i.commandName;
+    // Navigation acknowledges immediately and checks fresh Manager permissions once inside the serialized work.
+    if(['nav','rate','security','report','refresh','image'].includes(action)){
+      const page=action==='nav'?i.customId.split(':')[2]:action==='refresh'?this.page():action==='image'?'shop':action;
+      if(!Object.hasOwn(titles,page))throw Error('ไม่พบเมนู');
+      const start=this.store.config();if(i.channelId!==start.settingsChannel)throw Error('ใช้ในห้องตั้งค่าบอทเท่านั้น');
+      await responses.acknowledge(i,[this.store.get('controlMessage','')]);
+      await this.serial.run('config',async()=>{
+        const live=this.store.config(),fresh=await g.members.fetch({user:i.user.id,force:true});
+        if(!canManage(g.ownerId,fresh.id,[...fresh.roles.cache.keys()],live)||i.channelId!==live.settingsChannel)throw Error('เฉพาะ Manager หรือห้องตั้งค่าเปลี่ยนแล้ว');
+        await this.refreshView(g,page);
+        await this.render(g,this.store.config(),page,i);
+      });
+      await responses.silent(i);return;
+    }
+    const m=await g.members.fetch({user:i.user.id,force:true});const roles=[...m.roles.cache.keys()];let c=this.store.config();
     if(!canManage(g.ownerId,m.id,roles,c))throw Error('เฉพาะ Manager');
     if(i.channelId!==c.settingsChannel)throw Error('ใช้ในห้องตั้งค่าบอทเท่านั้น');
-    const action=i.customId?.split(':')[1]||i.commandName;
     if(action==='dismiss-export'){await responses.dismiss(i);return;}
     if(action==='srisrawat'||action==='nutguard'){
       await responses.acknowledge(i);await this.serial.run('config',async()=>{
@@ -203,13 +222,6 @@ export class Control {
         if(msg&&msg.author.id===g.client.user?.id)await msg.edit(this.panel(c));else{const sent=await ch.send(this.panel(c));this.store.set('controlMessage',sent.id);}
         this.store.set('controlPage','home');
       });await responses.silent(i);return;
-    }
-    if(['nav','rate','security','report','refresh','image'].includes(action)){
-      const page=action==='nav'?i.customId.split(':')[2]:action==='refresh'?this.page():action==='image'?'shop':action;
-      if(!Object.hasOwn(titles,page))throw Error('ไม่พบเมนู');
-      await responses.acknowledge(i,[this.store.get('controlMessage','')]);
-      await this.serial.run('config',async()=>{const live=this.store.config(),fresh=await g.members.fetch({user:m.id,force:true});if(!canManage(g.ownerId,m.id,[...fresh.roles.cache.keys()],live)||i.channelId!==live.settingsChannel)throw Error('สิทธิ์หรือห้องตั้งค่าเปลี่ยนแล้ว');await this.refreshView(g,page);await this.render(g,this.store.config(),page);});
-      await responses.silent(i);return;
     }
     if(action==='emergency'){
 
@@ -233,10 +245,14 @@ export class Control {
       }
       await i.showModal(modal('pinRemove:'+target.id,'ลบรหัสยืนยัน',[field('confirm','พิมพ์ DELETE เพื่อยืนยัน','',false,true)]));return;
     }
-    if(action==='rateAdd'){await i.showModal(modal('rateAdd','เพิ่มหรือแก้ไขเรท',[field('key','รหัสเดิม หรือเว้นว่างเพื่อเพิ่ม'),field('name','ชื่อเซิร์ฟเวอร์','',false,true),field('rate','บาทต่อ M','',false,true)]));return;}
+    if(action==='rateAdd'){await i.showModal(modal('rateAdd','เพิ่มหรือแก้ไขเรท',[field('key','รหัสเดิม หรือเว้นว่างเพื่อเพิ่ม'),field('name','ชื่อเซิร์ฟเวอร์','',false,true),field('rateK','เรท 100K–999K (บาทต่อ M)','',false,true),field('rate','เรท 1M ขึ้นไป (บาทต่อ M)','',false,true)]));return;}
+    if(action==='paymentUpload'){
+      await i.showModal(new ModalBuilder().setCustomId('c:save:paymentUpload').setTitle('ตั้งรูปชำระเงิน').addLabelComponents(new LabelBuilder().setLabel('รูป PNG / JPG / WebP (สูงสุด 5 MB)').setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true))));return;
+    }
+    if(action==='paymentDelete'){await i.showModal(modal('paymentDelete','ลบรูปชำระเงิน',[field('confirm','พิมพ์ DELETE เพื่อยืนยัน','',false,true)]));return;}
     if(action==='rateRemove'){await i.showModal(modal('rateRemove','ลบเรท',[field('key','รหัสเรทตามรายการ','',false,true)]));return;}
     if(action==='channels'){await i.showModal(modal('channels','กำหนดห้องที่มีอยู่แล้ว',[field('settings','ID ห้องตั้งค่า',c.settingsChannel,false,true),field('account','ID ห้องบัญชี',c.accountingChannel),field('security','ID ห้อง Security',c.securityChannel),field('welcome','ID ห้อง Welcome',c.welcomeChannel),field('lock','ID ห้องที่จะล็อก (คั่นด้วยช่องว่าง)',c.lockdownChannels.join(' '),true)]));return;}
-    if(action==='ticket'){await i.showModal(modal('ticket','ตั้งค่า Ticket Tool',[field('bot','ID Ticket Tool',c.ticketBotId,false,true),field('categories','ID Category Ticket (คั่นด้วยช่องว่าง)',c.ticketCategories.join(' '),true,true)]));return;}
+    if(action==='ticket'){await i.showModal(modal('ticket','ตั้งค่า Ticket Tool',[field('bot','ID Ticket Tool',c.ticketBotId,false,true),field('categories','ID Category ซื้อขาย (คั่นด้วยช่องว่าง)',c.ticketCategories.join(' '),true,true),field('prefixes','คำนำหน้าชื่อห้องซื้อขาย (ถ้าใช้หมวดร่วม)',c.ticketSalesPrefixes.join('\n'),true)]));return;}
     if(action==='roles'){await i.showModal(modal('roles','กำหนดสิทธิ์แอดมิน',[field('manager','ID ยศ Manager',c.managerRoles.join(' '),true),field('staff','ID ยศ Staff',c.staffRoles.join(' '),true)]));return;}
     if(action==='welcome'){await i.showModal(modal('welcome','ตั้งค่า Welcome',[field('text','ข้อความ {mention} {server} {members}',c.welcomeText,true,true),field('color','สี HEX เช่น EAB308',c.welcomeColor.toString(16).padStart(6,'0'),false,true)]));return;}
     if(action==='response'){await i.showModal(modal('response','โหมดตอบสนอง',[field('value','alert หรือ restrict',c.response,false,true)]));return;}
@@ -248,7 +264,7 @@ export class Control {
     }
     if(action==='allow'){await i.showModal(modal('allow','Whitelist และลิงก์',[field('ids','ID ผู้ใช้/บอทที่อนุญาต',c.whitelist.join(' '),true),field('invite','รหัส invite ที่อนุญาต',c.inviteAllow.join(' '),true),field('domains','โดเมนที่บล็อก (คั่นด้วยช่องว่าง)',c.blockedDomains.join(' '),true)]));return;}
     // Exports need a private response for attachments; normal controls update the panel in place.
-    await responses.acknowledge(i,['stafflogs','backup','restore','csv','permissionExport'].includes(action)?[]:[this.store.get('controlMessage','')]);
+    await responses.acknowledge(i,['stafflogs','backup','restore','csv','permissionExport','paymentView'].includes(action)?[]:[this.store.get('controlMessage','')]);
     await this.serial.run('config',async()=>{
       c=this.store.config();const fresh=await g.members.fetch({user:m.id,force:true});if(!canManage(g.ownerId,m.id,[...fresh.roles.cache.keys()],c)||i.channelId!==c.settingsChannel)throw Error('สิทธิ์หรือห้องตั้งค่าเปลี่ยนแล้ว');const old=JSON.stringify(c);
       if(action==='save'){
@@ -271,10 +287,18 @@ export class Control {
           this.store.setPaymentPin(target.id,text(i,'pin'));this.store.log('payment-pin-set',m.id,{admin:target.id});
         }else if(kind==='pinRemove'){
           if(text(i,'confirm')!=='DELETE')throw Error('การยืนยันไม่ถูกต้อง');const id=idOrEmpty(i.customId.split(':')[3]);if(!id)throw Error('ไม่พบสมาชิก');this.store.removePaymentPin(id);this.store.log('payment-pin-remove',m.id,{admin:id});
-        }else if(kind==='rateAdd'){let key=text(i,'key');if(key&&!Object.hasOwn(c.rates,key))throw Error('ไม่พบรหัสเดิม');if(!key){if(Object.keys(c.rates).length>=25)throw Error('รองรับ 25 เซิร์ฟเวอร์');key=randomUUID().slice(0,8);}const name=text(i,'name');if(!name||name.length>100)throw Error('ชื่อไม่ถูกต้อง');c.rates[key]={name,satang:decimal(text(i,'rate'),2,100000000)};}
+        }else if(kind==='rateAdd'){let key=text(i,'key');if(key&&!Object.hasOwn(c.rates,key))throw Error('ไม่พบรหัสเดิม');if(!key){if(Object.keys(c.rates).length>=25)throw Error('รองรับ 25 เซิร์ฟเวอร์');key=randomUUID().slice(0,8);}const name=text(i,'name');if(!name||name.length>100)throw Error('ชื่อไม่ถูกต้อง');c.rates[key]={name,satang:decimal(text(i,'rate'),2,100000000),satangK:decimal(text(i,'rateK'),2,100000000)};}
+        else if(kind==='paymentUpload'){
+          const files=i.fields.getUploadedFiles('image',true);if(files.size!==1)throw Error('เลือกหนึ่งรูป');
+          const b=await attachmentBytes(files.first(),5*1024*1024);const ext=imageExt(b),path=join(this.dir,'payment-image');
+          writeFileSync(path+'.tmp',b,{mode:0o600});renameSync(path+'.tmp',path);c.paymentImage=ext;
+        }else if(kind==='paymentDelete'){
+          if(text(i,'confirm')!=='DELETE')throw Error('การยืนยันไม่ถูกต้อง');
+          const path=join(this.dir,'payment-image');if(existsSync(path))unlinkSync(path);c.paymentImage='';
+        }
         else if(kind==='rateRemove'){const key=text(i,'key');if(!Object.hasOwn(c.rates,key))throw Error('ไม่พบเรท');delete c.rates[key];}
         else if(kind==='channels'){c.settingsChannel=idOrEmpty(text(i,'settings'));c.accountingChannel=idOrEmpty(text(i,'account'));c.securityChannel=idOrEmpty(text(i,'security'));c.welcomeChannel=idOrEmpty(text(i,'welcome'));c.lockdownChannels=ids(text(i,'lock'));await this.checkChannels(g,c);}
-        else if(kind==='ticket'){c.ticketBotId=idOrEmpty(text(i,'bot'));if(!c.ticketBotId||(await g.members.fetch(c.ticketBotId)).user.bot!==true)throw Error('ID ต้องเป็นบอทในเซิร์ฟเวอร์');c.ticketCategories=ids(text(i,'categories'));await this.checkChannels(g,c);}
+        else if(kind==='ticket'){c.ticketBotId=idOrEmpty(text(i,'bot'));if(!c.ticketBotId||(await g.members.fetch(c.ticketBotId)).user.bot!==true)throw Error('ID ต้องเป็นบอทในเซิร์ฟเวอร์');c.ticketCategories=ids(text(i,'categories'));c.ticketSalesPrefixes=ticketPrefixes(text(i,'prefixes'));await this.checkChannels(g,c);}
         else if(kind==='roles'){c.managerRoles=ids(text(i,'manager'));if(!c.managerRoles.length)throw Error('ต้องมี Manager Role อย่างน้อยหนึ่งยศ');c.staffRoles=ids(text(i,'staff'));const rs=await g.roles.fetch();if([...c.managerRoles,...c.staffRoles].some(x=>x===g.id||!rs.has(x)))throw Error('ยศไม่ถูกต้อง');}
         else if(kind==='welcome'){c.welcomeText=text(i,'text');if(!/^[0-9a-f]{6}$/i.test(text(i,'color')))throw Error('สีไม่ถูกต้อง');c.welcomeColor=parseInt(text(i,'color'),16);}
         else if(kind==='response'){const v=text(i,'value');if(v!=='alert'&&v!=='restrict')throw Error('ใช้ alert หรือ restrict');c.response=v;}
@@ -295,6 +319,10 @@ export class Control {
         if(!['serverSales','staffSales','report'].includes(page)||!PERIODS.includes(period))throw Error('ช่วงเวลาไม่ถูกต้อง');
         this.store.set('opsPeriod',period);await this.render(g,c,page);await responses.silent(i);return;
       }else if(action==='rules'){const page=i.customId.split(':')[2];if(!Object.hasOwn(groups,page)||i.values.some((x:string)=>!groups[page].includes(x as Rule)))throw Error('หมวดระบบไม่ถูกต้อง');for(const k of groups[page])c.enabled[k]=i.values.includes(k);}
+      else if(action==='paymentView'){
+        const path=join(this.dir,'payment-image');if(!c.paymentImage||!existsSync(path))throw Error('ยังไม่มีรูปชำระเงิน');
+        await i.editReply({content:'รูปชำระเงินปัจจุบัน',files:[new AttachmentBuilder(path,{name:'payment.'+c.paymentImage})],components:[row(btn('dismiss-export','ปิด'))]});await responses.keepExport(i,'paymentView');return;
+      }
       else if(action==='payment-image'||action==='welcome-image'){const b=await attachmentBytes(i.options.getAttachment('image',true),5*1024*1024);const ext=imageExt(b),path=join(this.dir,action);writeFileSync(path+'.tmp',b,{mode:0o600});renameSync(path+'.tmp',path);if(action==='payment-image')c.paymentImage=ext;else c.welcomeImage=ext;}
       else if(action==='config-import'){
 
@@ -306,9 +334,13 @@ export class Control {
         for(const k of ['settingsChannel','accountingChannel','securityChannel','welcomeChannel','ticketBotId'] as const){if(typeof data[k]!=='string')throw Error('ข้อมูล '+k+' ไม่ถูกต้อง');next[k]=idOrEmpty(data[k]);}
         if(next.settingsChannel!==c.settingsChannel)throw Error('ตั้งค่า ID ห้องตั้งค่าปัจจุบันให้ตรงก่อนนำเข้า');
         for(const k of ['ticketCategories','staffRoles','managerRoles','whitelist','lockdownChannels'] as const){if(!Array.isArray(data[k])||data[k].some((v:unknown)=>typeof v!=='string'))throw Error('ข้อมูล '+k+' ไม่ถูกต้อง');next[k]=ids(data[k].join(' '));}
+        if(data.ticketSalesPrefixes!==undefined){
+          if(!Array.isArray(data.ticketSalesPrefixes)||data.ticketSalesPrefixes.some((v:unknown)=>typeof v!=='string'))throw Error('คำนำหน้า Ticket ไม่ถูกต้อง');
+          next.ticketSalesPrefixes=ticketPrefixes(data.ticketSalesPrefixes.join('\n'));
+        }else next.ticketSalesPrefixes=[...c.ticketSalesPrefixes];
         for(const k of ['inviteAllow','blockedDomains'] as const){if(!Array.isArray(data[k])||data[k].length>1000||data[k].some((v:unknown)=>typeof v!=='string'||v.length>253))throw Error('ข้อมูล '+k+' ไม่ถูกต้อง');next[k]=data[k];}
         if(!data.rates||typeof data.rates!=='object'||Array.isArray(data.rates)||Object.keys(data.rates).length>25)throw Error('เรทไม่ถูกต้อง');
-        for(const [k,v] of Object.entries(data.rates) as [string,{name:string;satang:number}][]){if(!/^[a-f0-9]{8}$/.test(k)||!v||typeof v.name!=='string'||!v.name.trim()||v.name.length>100||!Number.isInteger(v.satang)||v.satang<1||v.satang>100000000)throw Error('เรทไม่ถูกต้อง');next.rates[k]={name:v.name,satang:v.satang};}
+        for(const [k,v] of Object.entries(data.rates) as [string,ServerRate][]){if(!/^[a-f0-9]{8}$/.test(k)||!v||typeof v.name!=='string'||!v.name.trim()||v.name.length>100||!Number.isInteger(v.satang)||v.satang<1||v.satang>100000000)throw Error('เรทไม่ถูกต้อง');if(v.satangK!==undefined&&(!Number.isInteger(v.satangK)||v.satangK<1||v.satangK>100000000))throw Error('เรท K ไม่ถูกต้อง');next.rates[k]={name:v.name,satang:v.satang,satangK:v.satangK??v.satang};}
         for(const k of SECURITY){if(typeof data.enabled?.[k]!=='boolean')throw Error('สถานะ Security ไม่ถูกต้อง');next.enabled[k]=data.enabled[k];}
         for(const k of Object.keys(next.thresholds)){const n=data.thresholds?.[k];if(!Number.isInteger(n)||n<1||n>100)throw Error('เกณฑ์ไม่ถูกต้อง');next.thresholds[k]=n;}
         for(const [k,max] of [['raidCount',100],['raidSeconds',120],['raidTimeoutMinutes',60]] as const){if(!Number.isInteger(data[k])||data[k]<1||data[k]>max)throw Error('เกณฑ์ Raid ไม่ถูกต้อง');next[k]=data[k];}
@@ -357,7 +389,7 @@ export class Control {
         const previous=await g.channels.fetch(JSON.parse(old).settingsChannel).catch(()=>null);
         if(previous?.type===ChannelType.GuildText){const msg=await previous.messages.fetch(this.store.get('controlMessage','')).catch(()=>null);if(msg&&msg.author.id===g.client.user?.id)await msg.edit({content:'ย้าย Control Center แล้ว',embeds:[],components:[]}).catch(()=>{});}
         this.store.set('controlMessage','');const ch=await g.channels.fetch(c.settingsChannel);if(ch?.type===ChannelType.GuildText){const sent=await ch.send(this.panel(c,'home'));this.store.set('controlMessage',sent.id);this.store.set('controlPage','home');}
-      }else await this.render(g,c);
+      }else await this.render(g,c,this.page(),i);
       await responses.success(i);
     });
   }

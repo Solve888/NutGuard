@@ -3,3 +3,7 @@ data/*
 !data/.gitkeep
 .env
 *.zip
+
+.env.dev
+data-dev/
+*.exe
