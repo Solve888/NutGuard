@@ -77,7 +77,7 @@ export class TicketService {
   components(t:Ticket,c:Config){
     const comps:any[]=[];
     if(['draft','quoted'].includes(t.stage)&&Object.keys(c.rates).length){
-      const select=new StringSelectMenuBuilder().setCustomId('t:server').setPlaceholder('เลือกเซิร์ฟเวอร์ FiveM').addOptions(Object.entries(c.rates).slice(0,25).map(([value,r])=>({label:r.name.slice(0,100),value,description:thb(r.satang)+'/M'})));
+      const select=new StringSelectMenuBuilder().setCustomId('t:server').setPlaceholder('เลือกเซิร์ฟเวอร์ FiveM').addOptions(Object.entries(c.rates).slice(0,25).map(([value,r])=>({label:r.name.slice(0,100),value,description:'K: '+thb(r.satangK??r.satang)+'/M · M: '+thb(r.satang)+'/M'})));
       comps.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select));
     }
     if(!['completed','cancelled'].includes(t.stage)){
@@ -222,7 +222,7 @@ export class TicketService {
     if(action==='server'){
       if(i.user.id!==t.customer&&!assigned)throw Error('เฉพาะลูกค้าหรือผู้รับงาน');if(!['draft','quoted'].includes(t.stage))throw Error('เรทถูกล็อกแล้ว');
       const key=i.values[0];const r=Object.hasOwn(c.rates,key)?c.rates[key]:undefined;if(!r)throw Error('เรทไม่มีแล้ว');
-      const modal=new ModalBuilder().setCustomId('t:amount:'+key).setTitle('จำนวน K / M · '+r.name.slice(0,28)).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('จำนวน เช่น 100K, 1.5M หรือ 2').setPlaceholder('100K = 0.1M • 2 = 2M').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(true)));
+      const modal=new ModalBuilder().setCustomId('t:amount:'+key).setTitle('จำนวน K / M · '+r.name.slice(0,28)).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId('amount').setLabel('ขั้นต่ำ 100K เช่น 1.5M หรือ 2').setPlaceholder('100K = 0.1M • 2 = 2M').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(true)));
       await i.showModal(modal);return;
     }
     if(action==='paid')throw Error('ใช้ /payment เพื่อเปิดปุ่มยืนยันยอดแบบใหม่');

@@ -49,3 +49,10 @@ Local Node.js 24.24.0, TypeScript check + regression tests. New coverage: legacy
 ## v1.3.0 — Srisrawat Bot
 - Node.js 24, TypeScript and regression suite: Manager-only Control Center, first-time role seed, paid/completed summary movement and uncertain send recovery, payment button removal, compact dashboard and legacy accounting marker compatibility.
 - Real Discord gateway / FadeHost deployment not exercised locally.
+
+## v1.4.0 regression (2027-01-02)
+- Node 24.24.0, npm ci --ignore-scripts, npm run check, npm test: 46/46 passed (43 existing + 3 new).
+- New tests: 99K rejection; 100K/999K/1M/2.5M/2000M full-volume tier; crossing both directions with locked rate snapshots; legacy rate fallback; independently edited server rates; invalid rate rejected; Manager-only image modal; upload/replacement/private preview/invalid format/confirmed delete; unauthorized navigation and early ACK.
+- Before/after measured with identical synthetic 15 ms per Discord operation: 120 ms -> 58 ms (one run each; local mock, not production latency). Core navigation: 4 fetch calls -> 1, plus ACK and edit unchanged. Real Discord API time varies; health/security and write paths may still be slow.
+- Live Discord, hosting and production data were not accessed. Before merging/deploying, test with a separate bot token and test server (actual upload modal, payment card, tier changes, old database copy).
+- No additional business tier ceiling, but existing safety limits remain: 1,000,000 M input and 1,000,000,000 THB total. New orders below 100K are rejected; existing quotes/paid orders are preserved.

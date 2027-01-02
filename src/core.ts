@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-export const VERSION='1.3.0';
+export const VERSION='1.4.0';
 export const BRAND='Srisrawat Bot';
 // Accept legacy message footers so existing account records are never duplicated.
 export const brandedMarker=(suffix:string)=>BRAND+' '+suffix;
@@ -11,11 +11,14 @@ export const SECURITY = ['raid','nuke','spam','massBan','massKick','channelDelet
 export type Rule = typeof SECURITY[number];
 export type AdvancedConfig={adminAbuse:boolean;adminActions:number;groupIncidents:boolean;dailySummary:boolean;unclaimedAlert:boolean;unclaimedMinutes:number;autoBackup:boolean;backupDays:number};
 export const advancedDefaults=():AdvancedConfig=>({adminAbuse:true,adminActions:4,groupIncidents:true,dailySummary:true,unclaimedAlert:true,unclaimedMinutes:10,autoBackup:true,backupDays:7});
+export type ServerRate={name:string;satang:number; satangK?:number}; // satang = M tier; absent K uses legacy rate
+export const tierRate=(r:ServerRate,m:number)=>m<1000?(r.satangK??r.satang):r.satang;
+export const requireOrderMinimum=(m:number)=>{if(m<100)throw Error('ขั้นต่ำ 100K');};
 export type Config = {
   settingsChannel:string; accountingChannel:string; securityChannel:string; welcomeChannel:string;
   ticketCategories:string[]; ticketBotId:string; staffRoles:string[]; managerRoles:string[];
   whitelist:string[]; lockdownChannels:string[]; inviteAllow:string[]; blockedDomains:string[];
-  rates:Record<string,{name:string; satang:number}>; welcomeText:string; welcomeColor:number;
+  rates:Record<string,ServerRate>; welcomeText:string; welcomeColor:number;
   welcomeImage:string; paymentImage:string; raidCount:number; raidSeconds:number; raidTimeoutMinutes:number;
   thresholds:Record<string,number>; enabled:Record<Rule,boolean>; response:'alert'|'restrict'; advanced:AdvancedConfig;
 };
@@ -27,7 +30,7 @@ export const defaults = ():Config => ({
   enabled:Object.fromEntries(SECURITY.map(x=>[x,true])) as Config['enabled'],response:'alert',advanced:advancedDefaults()
 });
 export type Stage='draft'|'quoted'|'awaiting'|'paid'|'completed'|'cancelled';
-export type Ticket={id:string;customer:string;staff:string;staffName:string;server:string;serverName:string;amountMilli:number;rate:number;total:number;stage:Stage;created:number;claimed:number;paid:number;completed:number;accountChannel:string;accountMessage:string;panelMessage:string;panelMovePending?:'paid'|'completed';stalePanels?:string[];paymentMessage?:string;paymentActor:string;logPending:boolean;closedAt?:number;revision?:number;paidStaff?:string;paidStaffName?:string;lastAdjustment?:{at:number;actor:string;reason:string;oldTotal:number}};
+export type Ticket={id:string;customer:string;staff:string;staffName:string;server:string;serverName:string;amountMilli:number;rate:number;rateSnapshot?:{name:string;satang:number;satangK:number};total:number;stage:Stage;created:number;claimed:number;paid:number;completed:number;accountChannel:string;accountMessage:string;panelMessage:string;panelMovePending?:'paid'|'completed';stalePanels?:string[];paymentMessage?:string;paymentActor:string;logPending:boolean;closedAt?:number;revision?:number;paidStaff?:string;paidStaffName?:string;lastAdjustment?:{at:number;actor:string;reason:string;oldTotal:number}};
 export const blankTicket=(id:string,customer:string):Ticket=>({id,customer,staff:'',staffName:'',server:'',serverName:'',amountMilli:0,rate:0,total:0,stage:'draft',created:Date.now(),claimed:0,paid:0,completed:0,accountChannel:'',accountMessage:'',panelMessage:'',paymentActor:'',logPending:false});
 export function decimal(input:string, digits:number, max:number):number {
   const s=input.trim(); if(!/^\d{1,12}(\.\d{1,3})?$/.test(s)) throw Error('กรอกตัวเลขบวก ไม่ใช้เครื่องหมายคั่นหลัก');
@@ -61,13 +64,21 @@ export function seedManagerRoles(c:Config,configured:string,guildId:string,valid
 export function canStaff(owner:string,user:string,roles:string[],conf:Config){return canManage(owner,user,roles,conf)||roles.some(x=>conf.staffRoles.includes(x));}
 export function claim(t:Ticket,id:string,name:string,now=Date.now()){if(['paid','completed','cancelled'].includes(t.stage))throw Error('สถานะนี้รับงานไม่ได้');if(t.staff&&t.staff!==id)throw Error('มีผู้รับงานแล้ว');if(!t.staff){t.staff=id;t.staffName=name;t.claimed=now;}}
 export function transfer(t:Ticket,id:string,name:string){if(!t.staff||['completed','cancelled'].includes(t.stage))throw Error('ไม่สามารถโอนงาน');t.staff=id;t.staffName=name;}
-export function applyQuote(t:Ticket,key:string,rate:{name:string;satang:number},m:number){if(!['draft','quoted'].includes(t.stage))throw Error('รายการล็อกเรทแล้ว');t.server=key;t.serverName=rate.name;t.amountMilli=m;t.rate=rate.satang;t.total=quote(rate.satang,m);t.stage='quoted';t.revision=(t.revision||0)+1;}
+export function applyQuote(t:Ticket,key:string,rate:ServerRate,m:number){
+  if(!['draft','quoted'].includes(t.stage))throw Error('รายการล็อกเรทแล้ว');
+  requireOrderMinimum(m);
+  const selected=tierRate(rate,m),total=quote(selected,m);
+  t.server=key;t.serverName=rate.name;t.amountMilli=m;t.rate=selected;t.total=total;
+  t.rateSnapshot={name:rate.name,satang:rate.satang,satangK:rate.satangK??rate.satang};
+  t.stage='quoted';t.revision=(t.revision||0)+1;
+}
 export function adjustQuote(t:Ticket,amountMilli:number,actor:string,reason:string,now=Date.now()){
   if(!['quoted','awaiting'].includes(t.stage)||!t.server||!t.rate||!t.amountMilli)throw Error('แก้จำนวนได้เฉพาะรายการที่ยังไม่ยืนยันชำระเงิน');
   const why=reason.trim();if(!why||why.length>300)throw Error('ระบุเหตุผล 1–300 ตัวอักษร');
   if(amountMilli===t.amountMilli)throw Error('จำนวนใหม่เท่าเดิม');
-  const total=quote(t.rate,amountMilli),before={amountMilli:t.amountMilli,total:t.total,stage:t.stage,rate:t.rate};
-  t.lastAdjustment={at:now,actor,reason:why,oldTotal:t.total};t.amountMilli=amountMilli;t.total=total;t.stage='quoted';t.revision=(t.revision||0)+1;
+  requireOrderMinimum(amountMilli);const selected=t.rateSnapshot?tierRate(t.rateSnapshot,amountMilli):t.rate;
+  const total=quote(selected,amountMilli),before={amountMilli:t.amountMilli,total:t.total,stage:t.stage,rate:t.rate};
+  t.lastAdjustment={at:now,actor,reason:why,oldTotal:t.total};t.amountMilli=amountMilli;t.rate=selected;t.total=total;t.stage='quoted';t.revision=(t.revision||0)+1;
   return {before,after:{amountMilli:t.amountMilli,total:t.total,rate:t.rate},reason:why};
 }
 export function markPaid(t:Ticket,actor:string,acc:string,now=Date.now()){if(t.stage==='paid'||t.stage==='completed')return false;if(!acc)throw Error('ยังไม่ได้ตั้งค่าห้องบัญชี');if(t.stage!=='awaiting'||!t.staff||!t.total)throw Error('รายการยังไม่พร้อมยืนยันยอด');t.stage='paid';t.panelMovePending='paid';t.paid=now;t.paymentActor=actor;t.paidStaff=t.staff;t.paidStaffName=t.staffName;t.accountChannel=acc;return true;}
